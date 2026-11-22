@@ -103,7 +103,7 @@ export default function LandingPage() {
               Open dashboard <ArrowRight className="size-3.5" />
             </Link>
             <span className="rounded-xl border border-border bg-card px-4 py-3 text-body text-muted-foreground">
-              demo · <span className="font-mono text-foreground">sakib@zoolyum.com</span>
+              self-hosted · <span className="font-mono text-foreground">your data stays yours</span>
             </span>
           </div>
         </motion.div>

@@ -35,11 +35,12 @@ Prerequisites:
 git clone <your-repo-url> zoolyumCrm
 cd zoolyumCrm
 npm install          # installs root + both workspaces
-npm run setup        # env files, database, migrations, demo data
+npm run setup        # env files, database, migrations (+ demo data only if DB is empty)
 npm run dev          # starts API (:4000) + web (:3000)
 ```
 
-Then open **http://localhost:3000** and log in with a demo account (see below).
+Then open **http://localhost:3000** and log in with your own account
+(see [Accounts & first login](#accounts--first-login)).
 
 ### What `npm run setup` does
 
@@ -50,7 +51,8 @@ Then open **http://localhost:3000** and log in with a demo account (see below).
 4. Waits until the database accepts connections.
 5. Runs `prisma generate` + `prisma migrate deploy` (all migrations, no data loss).
 6. Seeds demo data **only when the database has no users** — the seed truncates
-   demo tables, so it never runs over existing data.
+   demo tables, so it never runs over existing data. Pass `--no-seed` on a
+   machine that must stay empty (production / a fresh real workspace).
 
 Useful flags:
 
@@ -77,19 +79,51 @@ to change the wait.
 | `Can't reach database server at localhost:5544` | `npm run db:up`, then `docker compose ps` to confirm `zoolyum-postgres` is healthy |
 | `EADDRINUSE :3000` / `:4000` | another dev server is running: `npx kill-port 3000 4000` or close the other terminal |
 | `Cannot find module '…/dist/…'` | two watch servers are sharing `apps/api/dist`: stop the extra one, then `npm run dev` |
-| Login fails / empty CRM | you skipped the seed: `npm run db:seed` (wipes demo tables), or `npm run db:reset` for a clean rebuild |
+| Login fails / empty CRM | no users yet: run `npm run db:fresh -- you@company.com "Your Name"` (clean, no demo data) or `npm run db:seed` (demo data) |
 | Migrations out of sync | `npm run db:deploy` (applies pending migrations) |
 
-## Demo credentials
+## Accounts & first login
 
-| Role       | Email               | Password   |
-| ---------- | ------------------- | ---------- |
-| Owner      | sakib@zoolyum.com   | zoolyum123 |
-| Finance    | sadia@zoolyum.com   | zoolyum123 |
-| Business Dev | rahim@zoolyum.com | zoolyum123 |
-| PM         | karim@zoolyum.com   | zoolyum123 |
-| PM         | tanvir@zoolyum.com  | zoolyum123 |
-| HR         | nusrat@zoolyum.com  | zoolyum123 |
+A production workspace has **one Owner account** and no demo users. Create it with:
+
+```bash
+npm run db:fresh -- you@company.com "Your Name"
+```
+
+That command wipes every table, re-runs all migrations, then bootstraps the
+reference data the app needs (6 roles, 42 GL accounts, 7 pipeline stages,
+leave policies, expense categories, fiscal periods, settings, branding) and the
+owner user. It refuses to run with `NODE_ENV=production` or while the API is
+listening on `:4000`, and it asks for a typed `DELETE` confirmation
+(`CONFIRM=1` skips the prompt). Everything after that is created in the UI.
+
+Demo data is development-only: `npm run db:seed` (or `npm run db:reset`) fills
+the CRM with sample leads/projects/invoices and the throwaway logins
+`sakib@ / sadia@ / rahim@ / karim@ / tanvir@ / nusrat@zoolyum.com` (password
+`zoolyum123`). It refuses to run with `NODE_ENV=production`. Never run it on a
+workspace that holds real data — it truncates the business tables.
+
+## Backups
+
+```bash
+npm run backup                          # one backup now
+npm run db:restore -- --list            # what is available
+npm run db:restore                      # restore the newest backup
+npm run db:restore -- --from "E:\zoolyum-backups\2026-11-22_21-00-03"
+```
+
+Each backup folder (default `E:\zoolyum-backups`, override with `BACKUP_DIR`)
+contains `zoolyum-os.dump` (pg_dump custom format), `uploads.tgz`,
+`secrets.env` (`JWT_SECRET` + `FILE_URL_SECRET` — treat it like a password) and
+`manifest.json` with SHA-256 hashes. Restore verifies those hashes before it
+drops anything, then recreates the database, re-extracts uploads and applies any
+newer migrations. Retention is 30 days (`BACKUP_KEEP_DAYS`).
+
+The Windows Task Scheduler entry **Zoolyum OS Daily Backup** runs
+`scripts\backup.cmd` every day at 21:00 and appends to
+`%LOCALAPPDATA%\zoolyum-backup-task.log`. It only runs while you are logged in,
+so keep a copy of the newest folder on external storage too. Moving to a VPS:
+see [`docs/local-to-vps.md`](docs/local-to-vps.md).
 
 ## Module overview
 
@@ -110,13 +144,17 @@ to change the wait.
 ## Useful commands
 
 ```bash
-npm run db:reset    # migrate reset + re-seed (destructive, demo data)
-npm run db:bootstrap # production bootstrap: roles + GL + owner ONLY (no demo data)
+npm run db:up        # start Postgres (:5544) + Redis (:6380)
+npm run db:fresh     # DESTRUCTIVE: wipe everything, migrate, bootstrap roles/GL/owner
+npm run db:reset     # DESTRUCTIVE: migrate reset + demo seed (development only)
+npm run db:bootstrap # production bootstrap: roles + GL + reference data + owner (no demo data)
+npm run backup       # pg_dump + uploads + secrets + manifest → E:\zoolyum-backups
+npm run db:restore   # restore a backup (verifies hashes, then replaces the DB)
 npm run build       # build api + web
 npm run typecheck   # tsc --noEmit for api + web
-npm run test:smoke  # live API smoke + authorization gate (needs API + seeded DB)
+npm run test:smoke  # live API smoke + authorization gate (needs API + demo data)
 npm run test:finance # ledger invariants: balance, AR/AP reconciliation, orphans, assets, VAT
-npm run test:e2e    # Playwright suite (starts API + web automatically)
+npm run test:e2e    # Playwright suite (starts API + web automatically; needs demo data)
 npm run check       # typecheck + smoke
 ```
 
@@ -145,6 +183,10 @@ npm run check       # typecheck + smoke
    ```
 5. **Health checks** — use `GET /api/health/ready` (verifies PostgreSQL and
    Redis) for load balancers; `GET /api/health` is a cheap liveness probe.
+6. **Backups** — `npm run backup` on a schedule and copy the folders off the
+   machine; `npm run db:restore` puts them back. The move from this laptop to a
+   VPS is documented step by step in
+   [`docs/local-to-vps.md`](docs/local-to-vps.md).
 
 ## Design system
 

@@ -181,15 +181,10 @@ export default function LoginPage() {
             Touch your device sensor (Windows Hello / Touch ID). Signs you in and records your attendance automatically.
           </p>
 
-          {/* Demo credentials are a development convenience only. In a
-              production build they would hand the Owner account to anyone who
-              opens the login page, so they are compiled out. */}
-          {process.env.NODE_ENV !== "production" && (
-            <p className="mt-6 text-center text-meta text-muted-foreground">
-              Demo: <span className="font-mono font-medium text-foreground">sakib@zoolyum.com</span> /{" "}
-              <span className="font-mono font-medium text-foreground">zoolyum123</span>
-            </p>
-          )}
+          {/* No credentials are ever printed here. A production build would
+              hand the Owner account to anyone who opens this page, and the
+              development database now holds a real owner created by
+              `npm run db:fresh` rather than demo users. */}
         </div>
       </motion.div>
     </main>

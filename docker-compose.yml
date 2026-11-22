@@ -5,7 +5,7 @@ services:
     restart: unless-stopped
     environment:
       POSTGRES_USER: zoolyum
-      POSTGRES_PASSWORD: zoolyum
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-zoolyum}
       POSTGRES_DB: zoolyum_os
     ports:
       - "5544:5432"
@@ -44,11 +44,17 @@ services:
       redis:
         condition: service_healthy
     environment:
-      DATABASE_URL: postgresql://zoolyum:zoolyum@postgres:5432/zoolyum_os?schema=public
+      DATABASE_URL: postgresql://zoolyum:${POSTGRES_PASSWORD:-zoolyum}@postgres:5432/zoolyum_os?schema=public
       REDIS_URL: redis://redis:6379
       JWT_SECRET: ${JWT_SECRET:?set JWT_SECRET before running the app profile}
+      # Signs file download URLs; must differ from JWT_SECRET in production.
+      FILE_URL_SECRET: ${FILE_URL_SECRET:?set FILE_URL_SECRET before running the app profile}
+      # ZKTeco attendance device shared key. Anonymous device access is never
+      # allowed in production, so this must be set for the attendance push API.
+      ICLOCK_DEVICE_KEY: ${ICLOCK_DEVICE_KEY:?set ICLOCK_DEVICE_KEY before running the app profile}
+      ICLOCK_ALLOW_ANONYMOUS: "0"
       PORT: "4000"
-      CORS_ORIGINS: ${CORS_ORIGINS:-http://localhost:3000}
+      CORS_ORIGINS: ${CORS_ORIGINS:?set CORS_ORIGINS (e.g. https://crm.example.com)}
       TRUST_PROXY: ${TRUST_PROXY:-0}
       NODE_ENV: production
     ports:
@@ -69,6 +75,8 @@ services:
       - api
     environment:
       NODE_ENV: production
+      # Server-side proxy target for /api calls made by the Next.js server.
+      API_PROXY_TARGET: http://api:4000
     ports:
       - "3000:3000"
 
@@ -82,7 +90,7 @@ services:
       postgres:
         condition: service_healthy
     environment:
-      PGPASSWORD: zoolyum
+      PGPASSWORD: ${POSTGRES_PASSWORD:-zoolyum}
     entrypoint: >
       sh -c 'while true; do
         pg_dump -h postgres -U zoolyum -d zoolyum_os -Fc -f /backups/zoolyum-$$(date +%Y%m%d-%H%M).dump &&

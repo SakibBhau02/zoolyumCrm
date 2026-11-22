@@ -95,6 +95,37 @@ const STAGES = [
   { name: "Lost", order: 6, slaDays: 0 },
 ];
 
+/**
+ * Reference data the forms need. A production install never runs the demo
+ * seed, so without these the HR leave form and the finance expense form open
+ * with an empty dropdown. These are editable defaults, not demo records.
+ */
+const LEAVE_POLICIES: { leaveType: any; annualDays: number; description: string }[] = [
+  { leaveType: "CASUAL", annualDays: 10, description: "Casual leave — planned short leave" },
+  { leaveType: "SICK", annualDays: 14, description: "Sick leave — medical" },
+  { leaveType: "EARNED", annualDays: 18, description: "Earned / annual leave" },
+];
+
+const EXPENSE_CATEGORIES: {
+  key: string;
+  name: string;
+  glCode: string;
+  subcategories: string[];
+}[] = [
+  { key: "AD_SPEND", name: "Ad Spend", glCode: "5000", subcategories: ["Meta Ads", "Google Ads", "TikTok Ads", "Boosted Posts", "Influencer Ads"] },
+  { key: "FREELANCER", name: "Freelancer", glCode: "5010", subcategories: ["Copywriting", "Design", "Video Editing", "Motion Graphics", "Voice Over"] },
+  { key: "PRODUCTION", name: "Production", glCode: "5020", subcategories: ["Camera & Equipment", "Studio Rent", "Crew", "Props & Sets", "Post Production"] },
+  { key: "SALARY", name: "Salary & Benefits", glCode: "5030", subcategories: ["Salary", "Bonus", "Incentive", "PF & Gratuity", "Health Benefits"] },
+  { key: "SOFTWARE", name: "Software & Subscriptions", glCode: "5040", subcategories: ["Adobe", "Meta Business Suite", "Google Workspace", "Project Tools", "Other SaaS"] },
+  { key: "RENT", name: "Rent & Office", glCode: "5050", subcategories: ["Office Rent", "Office Supplies", "Furniture", "Maintenance", "Security"] },
+  { key: "UTILITIES", name: "Utilities", glCode: "5060", subcategories: ["Electricity", "Internet", "Water", "Gas", "Mobile & SIM"] },
+  { key: "MARKETING", name: "Marketing", glCode: "5070", subcategories: ["Events & Sponsorships", "Brand Collateral", "PR", "Giveaways"] },
+  { key: "TRAVEL", name: "Travel", glCode: "5080", subcategories: ["Local Transport", "Accommodation", "Airfare", "Fuel", "Client Visits"] },
+  { key: "BANK_CHARGE", name: "Bank Charges", glCode: "5090", subcategories: ["Transfer Fees", "Gateway Fees", "Account Maintenance", "Interest"] },
+  { key: "PROFESSIONAL_FEES", name: "Professional Fees", glCode: "5100", subcategories: ["Legal", "Accounting", "Consulting", "Audit"] },
+  { key: "MISC", name: "Miscellaneous", glCode: "5070", subcategories: ["Gifts & Client Relations", "Misc"] },
+];
+
 const GL_ACCOUNTS: { code: string; name: string; category: any }[] = [
   { code: "1100", name: "Accounts Receivable", category: "ASSET" },
   { code: "1010", name: "Petty Cash", category: "ASSET" },
@@ -191,11 +222,20 @@ async function main() {
   await prisma.attendancePolicy.upsert({ where: { id: "default" }, update: {}, create: { id: "default" } });
   console.log("  settings + attendance policy ready");
 
-  // Pipeline stages: create only when the table is empty (order is unique).
-  if ((await prisma.pipelineStage.count()) === 0) {
-    await prisma.pipelineStage.createMany({ data: STAGES });
-    console.log(`  pipeline stages: ${STAGES.length}`);
+  // Pipeline stages: upsert by name. A migration inserts "Qualified" on a
+  // fresh database, so a "create only when the table is empty" check would
+  // leave a production install with a single stage.
+  let stagesCreated = 0;
+  for (const stage of STAGES) {
+    const found = await prisma.pipelineStage.findUnique({ where: { name: stage.name }, select: { id: true } });
+    if (found) continue;
+    // `order` is unique too; skip any slot an older migration already owns.
+    let order = stage.order;
+    while (await prisma.pipelineStage.findFirst({ where: { order }, select: { id: true } })) order++;
+    await prisma.pipelineStage.create({ data: { ...stage, order } });
+    stagesCreated++;
   }
+  console.log(`  pipeline stages: ${stagesCreated} created, ${STAGES.length - stagesCreated} already present`);
 
   // Chart of accounts: the ledger refuses to post without these codes.
   let accountsCreated = 0;
@@ -207,6 +247,44 @@ async function main() {
     }
   }
   console.log(`  GL accounts: ${accountsCreated} created, ${GL_ACCOUNTS.length - accountsCreated} already present`);
+
+  // Leave quota table — balances and the leave form read it.
+  let leaveCreated = 0;
+  for (const policy of LEAVE_POLICIES) {
+    const found = await prisma.leavePolicy.findUnique({ where: { leaveType: policy.leaveType }, select: { id: true } });
+    if (found) continue;
+    await prisma.leavePolicy.create({
+      data: {
+        leaveType: policy.leaveType,
+        annualDays: new Prisma.Decimal(policy.annualDays),
+        description: policy.description,
+      },
+    });
+    leaveCreated++;
+  }
+  console.log(`  leave policies: ${leaveCreated} created, ${LEAVE_POLICIES.length - leaveCreated} already present`);
+
+  // Expense categories mapped to the chart of accounts: the expense form and
+  // the GL posting both look them up by key.
+  let categoriesCreated = 0;
+  for (const cat of EXPENSE_CATEGORIES) {
+    const found = await prisma.expenseCategoryDef.findUnique({ where: { key: cat.key }, select: { id: true } });
+    if (found) continue;
+    const account = await prisma.account.findFirst({ where: { code: cat.glCode }, select: { id: true } });
+    await prisma.expenseCategoryDef.create({
+      data: {
+        key: cat.key,
+        name: cat.name,
+        accountId: account?.id ?? null,
+        subcategories: cat.subcategories,
+      },
+    });
+    categoriesCreated++;
+  }
+  console.log(`  expense categories: ${categoriesCreated} created, ${EXPENSE_CATEGORIES.length - categoriesCreated} already present`);
+
+  // Insight defaults (report presets, sync window, alert thresholds).
+  await prisma.insightSettings.upsert({ where: { id: "default" }, update: {}, create: { id: "default" } });
 
   // Fiscal calendar: without period rows every date is treated as OPEN, so the
   // close control silently does nothing. Create the current year up front.
