@@ -8,8 +8,10 @@ import {
   ChevronRight,
   ClipboardList,
   ClipboardPaste,
+  Clapperboard,
   Link2,
   Plus,
+  Settings2,
   Trash2,
   UserRound,
 } from "lucide-react";
@@ -21,31 +23,27 @@ import { ChipGroup, Field, Input, Select, Textarea } from "@/components/ui";
 import { EmptyState, cn } from "@/components/shared";
 import type {
   DeliverableCampaignRef,
+  DeliverableChannel,
   DeliverableKind,
+  DeliverableType,
   ProjectDeliverable,
 } from "@/lib/types";
+import { PLATFORMS, PLATFORM_LABEL } from "@/components/calendar/types";
 import { AssignTasksModal } from "./assign-tasks-modal";
 import { BulkDeliverablesModal } from "./bulk-deliverables-modal";
+import { CampaignQuickCreate } from "./campaign-quick-create";
+import { WorkTypesModal } from "./work-types-modal";
+import {
+  CHANNELS,
+  CHANNEL_LABEL,
+  CHANNEL_STYLE,
+  KINDS,
+  KIND_LABEL,
+  KIND_STYLE,
+  dayKeyOf,
+} from "./deliverable-meta";
 
-const KINDS: { value: DeliverableKind; label: string }[] = [
-  { value: "GRAPHIC", label: "Graphic" },
-  { value: "VIDEO", label: "Video" },
-  { value: "PHOTO", label: "Photo" },
-  { value: "COPY", label: "Copy" },
-  { value: "OTHER", label: "Other" },
-];
-
-export const KIND_LABEL: Record<string, string> = Object.fromEntries(
-  KINDS.map((k) => [k.value, k.label])
-);
-
-export const KIND_STYLE: Record<string, string> = {
-  GRAPHIC: "border-sky-500/30 bg-sky-500/10 text-sky-600 dark:text-sky-400",
-  VIDEO: "border-violet-500/30 bg-violet-500/10 text-violet-600 dark:text-violet-400",
-  PHOTO: "border-amber-500/30 bg-amber-500/10 text-amber-600 dark:text-amber-400",
-  COPY: "border-emerald-500/30 bg-emerald-500/10 text-emerald-600 dark:text-emerald-400",
-  OTHER: "border-border bg-muted/60 text-muted-foreground",
-};
+export { KINDS, KIND_LABEL, KIND_STYLE } from "./deliverable-meta";
 
 const STATUS_STYLE: Record<string, string> = {
   DELIVERED: "bg-emerald-500",
@@ -53,17 +51,20 @@ const STATUS_STYLE: Record<string, string> = {
   PENDING: "bg-muted-foreground/30",
 };
 
-const dateInput = (value?: string | null) => (value ? String(value).slice(0, 10) : "");
-
 type Draft = {
   title: string;
   kind: DeliverableKind | "";
+  workTypeId: string;
+  channel: DeliverableChannel | "";
+  platforms: string[];
   topic: string;
   objective: string;
   campaignId: string;
   ownerId: string;
   startDate: string;
   dueDate: string;
+  publishAt: string;
+  plannedShootDays: string;
   clientVisible: boolean;
   description: string;
 };
@@ -71,12 +72,17 @@ type Draft = {
 const draftFrom = (d: ProjectDeliverable): Draft => ({
   title: d.title,
   kind: d.kind ?? "",
+  workTypeId: d.workTypeId ?? "",
+  channel: d.channel ?? "",
+  platforms: d.platforms ?? [],
   topic: d.topic ?? "",
   objective: d.objective ?? "",
   campaignId: d.campaignId ?? "",
   ownerId: d.ownerId ?? "",
-  startDate: dateInput(d.startDate),
-  dueDate: dateInput(d.dueDate),
+  startDate: dayKeyOf(d.startDate),
+  dueDate: dayKeyOf(d.dueDate),
+  publishAt: dayKeyOf(d.publishAt),
+  plannedShootDays: d.plannedShootDays == null ? "" : String(d.plannedShootDays),
   clientVisible: d.clientVisible,
   description: d.description ?? "",
 });
@@ -96,7 +102,12 @@ export function DeliverablesTab({
   onChanged: () => void;
   notify: (message: string) => void;
 }) {
-  const { data: campaignData } = useApi<any[]>(`/calendar/campaigns?clientId=${clientId ?? ""}`);
+  const { data: campaignData, mutate: mutateCampaigns } = useApi<any[]>(
+    `/calendar/campaigns?clientId=${clientId ?? ""}`
+  );
+  const { data: typeData, mutate: mutateTypes } = useApi<DeliverableType[]>("/flow/deliverable-types");
+  const workTypes = useMemo(() => typeData ?? [], [typeData]);
+
   const campaigns: DeliverableCampaignRef[] = useMemo(
     () =>
       (campaignData ?? [])
@@ -107,10 +118,12 @@ export function DeliverablesTab({
 
   const [title, setTitle] = useState("");
   const [addKind, setAddKind] = useState<DeliverableKind>("GRAPHIC");
+  const [addWorkType, setAddWorkType] = useState("");
   const [addCampaign, setAddCampaign] = useState("");
   const [busy, setBusy] = useState(false);
 
   const [kindFilter, setKindFilter] = useState<"" | DeliverableKind>("");
+  const [workTypeFilter, setWorkTypeFilter] = useState("");
   const [campaignFilter, setCampaignFilter] = useState("");
   const [statusFilter, setStatusFilter] = useState("");
   const [query, setQuery] = useState("");
@@ -122,6 +135,12 @@ export function DeliverablesTab({
   const [bulkOpen, setBulkOpen] = useState(false);
   const [assignOpen, setAssignOpen] = useState(false);
   const [assignCompleted, setAssignCompleted] = useState(false);
+  const [campaignOpen, setCampaignOpen] = useState(false);
+  const [typesOpen, setTypesOpen] = useState(false);
+
+  /** Work types that fit the chosen family — never offer "Short-form video" under Graphic. */
+  const typesFor = (kind: DeliverableKind | "") =>
+    workTypes.filter((t) => !kind || t.kind === kind);
 
   const ownerName = useMemo(() => {
     const map = new Map(employees.map((e) => [e.id, e.name]));
@@ -144,14 +163,16 @@ export function DeliverablesTab({
     return deliverables.filter(
       (d) =>
         (!kindFilter || (d.kind ?? "OTHER") === kindFilter) &&
+        (!workTypeFilter || d.workTypeId === workTypeFilter) &&
         (!campaignFilter || d.campaignId === campaignFilter) &&
         (!statusFilter || d.status === statusFilter) &&
         (!q ||
           d.title.toLowerCase().includes(q) ||
           (d.topic ?? "").toLowerCase().includes(q) ||
-          (d.objective ?? "").toLowerCase().includes(q))
+          (d.objective ?? "").toLowerCase().includes(q) ||
+          (d.workType?.name ?? "").toLowerCase().includes(q))
     );
-  }, [deliverables, kindFilter, campaignFilter, statusFilter, query]);
+  }, [deliverables, kindFilter, workTypeFilter, campaignFilter, statusFilter, query]);
 
   const toggleSelect = (id: string) =>
     setSelected((prev) => {
@@ -181,6 +202,7 @@ export function DeliverablesTab({
         body: JSON.stringify({
           title: title.trim(),
           kind: addKind,
+          workTypeId: addWorkType || undefined,
           campaignId: addCampaign || undefined,
         }),
       });
@@ -214,12 +236,18 @@ export function DeliverablesTab({
         body: JSON.stringify({
           title: draft.title.trim(),
           kind: draft.kind || undefined,
+          workTypeId: draft.workTypeId || null,
+          channel: draft.channel || null,
+          platforms: draft.platforms,
           topic: draft.topic.trim() || null,
           objective: draft.objective.trim() || null,
           campaignId: draft.campaignId || null,
           ownerId: draft.ownerId || null,
           startDate: draft.startDate || null,
           dueDate: draft.dueDate || null,
+          publishAt: draft.publishAt || null,
+          plannedShootDays:
+            draft.plannedShootDays === "" ? null : Math.max(0, Number(draft.plannedShootDays)),
           clientVisible: draft.clientVisible,
           description: draft.description.trim() || null,
         }),
@@ -264,6 +292,14 @@ export function DeliverablesTab({
     }
   };
 
+  const togglePlatform = (draftValue: Draft, platform: string) =>
+    setDraft({
+      ...draftValue,
+      platforms: draftValue.platforms.includes(platform)
+        ? draftValue.platforms.filter((p) => p !== platform)
+        : [...draftValue.platforms, platform],
+    });
+
   return (
     <div className="flex flex-col gap-3">
       {/* ── add row ── */}
@@ -274,9 +310,22 @@ export function DeliverablesTab({
             onChange={(e) => setTitle(e.target.value)}
             onKeyDown={(e) => e.key === "Enter" && add()}
             placeholder="Deliverable — e.g. 30-sec brand film, 12 social creatives…"
-            className="flex-1"
+            className="min-w-40 flex-1"
             maxLength={200}
           />
+          <Select
+            value={addWorkType}
+            onChange={(e) => setAddWorkType(e.target.value)}
+            className="!py-2 text-meta sm:!w-56"
+            aria-label="Work type for the new deliverable"
+          >
+            <option value="">Type — pick family first</option>
+            {typesFor(addKind).map((t) => (
+              <option key={t.id} value={t.id}>
+                {t.name}
+              </option>
+            ))}
+          </Select>
           <Select
             value={addCampaign}
             onChange={(e) => setAddCampaign(e.target.value)}
@@ -297,7 +346,33 @@ export function DeliverablesTab({
             <ClipboardPaste className="size-3.5" /> Bulk paste
           </Btn>
         </div>
-        <ChipGroup value={addKind} onChange={setAddKind} options={KINDS} size="sm" />
+        <div className="flex flex-wrap items-center gap-2">
+          <ChipGroup
+            value={addKind}
+            onChange={(v) => {
+              setAddKind(v);
+              // A work type from another family is never valid.
+              if (addWorkType && !typesFor(v).some((t) => t.id === addWorkType)) setAddWorkType("");
+            }}
+            options={KINDS}
+            size="sm"
+          />
+          <button
+            type="button"
+            onClick={() => setCampaignOpen(true)}
+            className="inline-flex items-center gap-1 rounded-lg border border-dashed border-border px-2 py-1 text-micro font-bold text-muted-foreground transition-colors hover:border-primary/40 hover:text-primary"
+          >
+            <Plus className="size-3" /> New campaign
+          </button>
+          <button
+            type="button"
+            onClick={() => setTypesOpen(true)}
+            className="ml-auto inline-flex items-center gap-1 rounded-lg px-2 py-1 text-micro font-bold text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
+            title="Add or retire work types"
+          >
+            <Settings2 className="size-3" /> Work types
+          </button>
+        </div>
       </div>
 
       {/* ── summary + filters ── */}
@@ -306,13 +381,14 @@ export function DeliverablesTab({
           type="button"
           onClick={() => {
             setKindFilter("");
+            setWorkTypeFilter("");
             setCampaignFilter("");
             setStatusFilter("");
             setQuery("");
           }}
           className={cn(
             "rounded-full border px-2.5 py-1 text-micro font-bold transition-colors",
-            !kindFilter && !campaignFilter && !statusFilter && !query
+            !kindFilter && !workTypeFilter && !campaignFilter && !statusFilter && !query
               ? "border-primary/40 bg-primary/10 text-primary"
               : "border-border text-muted-foreground hover:text-foreground"
           )}
@@ -338,9 +414,24 @@ export function DeliverablesTab({
           <Input
             value={query}
             onChange={(e) => setQuery(e.target.value)}
-            placeholder="Search topic or objective…"
+            placeholder="Search topic, type or objective…"
             className="max-w-56 !py-1 text-meta"
           />
+          {workTypes.length > 0 && (
+            <Select
+              value={workTypeFilter}
+              onChange={(e) => setWorkTypeFilter(e.target.value)}
+              className="!w-48 !py-1 text-meta"
+              aria-label="Filter by work type"
+            >
+              <option value="">All work types</option>
+              {workTypes.map((t) => (
+                <option key={t.id} value={t.id}>
+                  {t.name}
+                </option>
+              ))}
+            </Select>
+          )}
           {campaigns.length > 0 && (
             <Select
               value={campaignFilter}
@@ -395,7 +486,7 @@ export function DeliverablesTab({
       {!deliverables.length ? (
         <EmptyState
           title="No deliverables yet"
-          hint="Add what was promised in the proposal — bulk paste 8 graphics and 4 videos in one go."
+          hint="Add what was promised in the proposal — bulk paste 8 social graphics and 4 short videos in one go."
         />
       ) : visible.length === 0 ? (
         <EmptyState title="Nothing matches this filter" hint="Clear the search or pick another type." />
@@ -415,6 +506,8 @@ export function DeliverablesTab({
             const isOpen = expanded === d.id;
             const tasks = d.tasks ?? [];
             const tasksDone = tasks.filter((t) => t.status === "DONE").length;
+            const shoots = (d.shootLinks ?? []).map((l) => l.shoot);
+            const shootCount = shoots.length;
             return (
               <div
                 key={d.id}
@@ -452,8 +545,19 @@ export function DeliverablesTab({
                       KIND_STYLE[d.kind ?? "OTHER"]
                     )}
                   >
-                    {KIND_LABEL[d.kind ?? "OTHER"]}
+                    {d.workType?.name ?? KIND_LABEL[d.kind ?? "OTHER"]}
                   </span>
+
+                  {d.channel && (
+                    <span
+                      className={cn(
+                        "rounded-full border px-1.5 py-0.5 text-micro font-bold",
+                        CHANNEL_STYLE[d.channel]
+                      )}
+                    >
+                      {CHANNEL_LABEL[d.channel]}
+                    </span>
+                  )}
 
                   {tasks.length > 0 && (
                     <span className="rounded-full bg-muted px-1.5 py-0.5 text-micro font-bold text-muted-foreground">
@@ -491,16 +595,43 @@ export function DeliverablesTab({
                   </button>
                 </div>
 
-                {(d.topic || d.objective || d.campaign || d.dueDate || d.ownerId) && (
+                {(d.topic ||
+                  d.objective ||
+                  d.campaign ||
+                  d.publishAt ||
+                  d.dueDate ||
+                  d.ownerId ||
+                  d.plannedShootDays != null ||
+                  shoots.length > 0) && (
                   <div className="mt-1 flex flex-wrap items-center gap-x-3 gap-y-1 pl-6 text-micro text-muted-foreground">
                     {d.topic && <span className="font-semibold text-foreground/80">{d.topic}</span>}
                     {d.objective && <span>{d.objective}</span>}
                     {d.campaign && (
                       <span className="rounded-full border border-border px-1.5">{d.campaign.name}</span>
                     )}
+                    {d.publishAt && (
+                      <span className="inline-flex items-center gap-1 text-sky-500">
+                        <CalendarDays className="size-3" /> goes live {formatDate(d.publishAt)}
+                      </span>
+                    )}
                     {d.dueDate && (
                       <span className="inline-flex items-center gap-1">
-                        <CalendarDays className="size-3" /> {formatDate(d.dueDate)}
+                        <CalendarDays className="size-3" /> due {formatDate(d.dueDate)}
+                      </span>
+                    )}
+                    {(d.plannedShootDays != null || shoots.length > 0) && (
+                      <span
+                        className={cn(
+                          "inline-flex items-center gap-1 rounded-full border px-1.5",
+                          shoots.length > 0 ? "border-violet-500/40 text-violet-500" : "border-dashed border-border"
+                        )}
+                        title={shoots
+                          .map((s) => `${s.title} · ${formatDate(s.shootDate)}${s.endDate ? ` → ${formatDate(s.endDate)}` : ""}`)
+                          .join("\n")}
+                      >
+                        <Clapperboard className="size-3" />
+                        {d.plannedShootDays ?? 0} planned
+                        {shootCount ? ` · ${shootCount} date${shootCount === 1 ? "" : "s"} booked` : ""}
                       </span>
                     )}
                     {d.ownerId && (
@@ -522,7 +653,7 @@ export function DeliverablesTab({
                           maxLength={200}
                         />
                       </Field>
-                      <Field label="Topic" hint="What the item actually is">
+                      <Field label="Topic / concept" hint="What the piece is actually about">
                         <Input
                           value={draft.topic}
                           onChange={(e) => setDraft({ ...draft, topic: e.target.value })}
@@ -539,17 +670,22 @@ export function DeliverablesTab({
                         />
                       </Field>
                       <Field label="Campaign">
-                        <Select
-                          value={draft.campaignId}
-                          onChange={(e) => setDraft({ ...draft, campaignId: e.target.value })}
-                        >
-                          <option value="">No campaign</option>
-                          {campaigns.map((c) => (
-                            <option key={c.id} value={c.id}>
-                              {c.name}
-                            </option>
-                          ))}
-                        </Select>
+                        <div className="flex gap-1.5">
+                          <Select
+                            value={draft.campaignId}
+                            onChange={(e) => setDraft({ ...draft, campaignId: e.target.value })}
+                          >
+                            <option value="">No campaign</option>
+                            {campaigns.map((c) => (
+                              <option key={c.id} value={c.id}>
+                                {c.name}
+                              </option>
+                            ))}
+                          </Select>
+                          <Btn variant="outline" onClick={() => setCampaignOpen(true)} title="Create a campaign">
+                            <Plus className="size-3.5" />
+                          </Btn>
+                        </div>
                       </Field>
                       <Field label="Owner" hint="Who is responsible">
                         <Select
@@ -564,20 +700,79 @@ export function DeliverablesTab({
                           ))}
                         </Select>
                       </Field>
-                      <div className="grid grid-cols-2 gap-3">
-                        <Field label="Start date">
+                      <Field label="Work type" hint="Short-form vs master, social vs website">
+                        <Select
+                          value={draft.workTypeId}
+                          onChange={(e) => {
+                            const id = e.target.value;
+                            const t = workTypes.find((w) => w.id === id);
+                            setDraft({
+                              ...draft,
+                              workTypeId: id,
+                              // The family follows the chosen type.
+                              kind: t?.kind ?? draft.kind,
+                              channel: draft.channel || (t?.defaultChannel ?? ""),
+                              plannedShootDays:
+                                draft.plannedShootDays === "" && t?.defaultShootDays != null
+                                  ? String(t.defaultShootDays)
+                                  : draft.plannedShootDays,
+                            });
+                          }}
+                        >
+                          <option value="">No work type</option>
+                          {typesFor(draft.kind).map((t) => (
+                            <option key={t.id} value={t.id}>
+                              {t.name}
+                            </option>
+                          ))}
+                        </Select>
+                      </Field>
+                      <Field label="Channel" hint="Where it ships">
+                        <Select
+                          value={draft.channel}
+                          onChange={(e) =>
+                            setDraft({ ...draft, channel: e.target.value as DeliverableChannel | "" })
+                          }
+                        >
+                          <option value="">No channel</option>
+                          {CHANNELS.map((c) => (
+                            <option key={c.value} value={c.value}>
+                              {c.label}
+                            </option>
+                          ))}
+                        </Select>
+                      </Field>
+                      <Field label="Planned shoot days" hint="0 = no shoot needed">
+                        <Input
+                          type="number"
+                          min={0}
+                          max={365}
+                          value={draft.plannedShootDays}
+                          onChange={(e) => setDraft({ ...draft, plannedShootDays: e.target.value })}
+                          placeholder="0"
+                        />
+                      </Field>
+                      <div className="grid grid-cols-3 gap-2">
+                        <Field label="Start">
                           <Input
                             type="date"
                             value={draft.startDate}
                             onChange={(e) => setDraft({ ...draft, startDate: e.target.value })}
                           />
                         </Field>
-                        <Field label="Due date">
+                        <Field label="Due">
                           <Input
                             type="date"
                             value={draft.dueDate}
                             min={draft.startDate || undefined}
                             onChange={(e) => setDraft({ ...draft, dueDate: e.target.value })}
+                          />
+                        </Field>
+                        <Field label="Goes live">
+                          <Input
+                            type="date"
+                            value={draft.publishAt}
+                            onChange={(e) => setDraft({ ...draft, publishAt: e.target.value })}
                           />
                         </Field>
                       </div>
@@ -588,7 +783,14 @@ export function DeliverablesTab({
                         <ChipGroup
                           size="sm"
                           value={(draft.kind || "OTHER") as DeliverableKind}
-                          onChange={(v) => setDraft({ ...draft, kind: v })}
+                          onChange={(v) => {
+                            const t = workTypes.find((w) => w.id === draft.workTypeId);
+                            setDraft({
+                              ...draft,
+                              kind: v,
+                              workTypeId: t && t.kind === v ? draft.workTypeId : "",
+                            });
+                          }}
                           options={KINDS}
                         />
                       </Field>
@@ -607,6 +809,29 @@ export function DeliverablesTab({
                         />
                       </label>
                     </div>
+
+                    <Field label="Platforms" hint="Where the finished asset ships" className="mt-3">
+                      <div className="flex flex-wrap gap-1.5">
+                        {PLATFORMS.map((p) => {
+                          const on = draft.platforms.includes(p);
+                          return (
+                            <button
+                              key={p}
+                              type="button"
+                              onClick={() => togglePlatform(draft, p)}
+                              className={cn(
+                                "rounded-full border px-2 py-0.5 text-micro font-bold transition-colors",
+                                on
+                                  ? "border-primary/40 bg-primary/10 text-primary"
+                                  : "border-border text-muted-foreground hover:text-foreground"
+                              )}
+                            >
+                              {PLATFORM_LABEL[p]}
+                            </button>
+                          );
+                        })}
+                      </div>
+                    </Field>
 
                     <Field label="Description" hint="Optional detail the client never needs to see" className="mt-3">
                       <Textarea
@@ -656,8 +881,9 @@ export function DeliverablesTab({
       <p className="flex items-start gap-2 rounded-xl border border-dashed border-border/70 bg-muted/20 px-3 py-2 text-micro text-muted-foreground">
         <ClipboardList className="mt-0.5 size-3.5 shrink-0" />
         <span>
-          Deliverables are the commitments from the proposal. A completed task auto-marks its
-          deliverable delivered, and this list feeds the campaign report.
+          Deliverables are the commitments from the proposal. Work type + channel is what the
+          production report groups by, and “goes live” is the date the client sees it. A completed
+          task auto-marks its deliverable delivered.
         </span>
       </p>
 
@@ -666,6 +892,7 @@ export function DeliverablesTab({
         onClose={() => setBulkOpen(false)}
         projectId={projectId}
         campaigns={campaigns}
+        workTypes={workTypes}
         onDone={(message) => {
           notify(message);
           onChanged();
@@ -689,6 +916,31 @@ export function DeliverablesTab({
           setAssignCompleted(true);
           notify(message);
         }}
+      />
+
+      <CampaignQuickCreate
+        open={campaignOpen}
+        onClose={() => setCampaignOpen(false)}
+        clientId={clientId ?? ""}
+        projectId={projectId}
+        defaultStart={draft?.startDate || draft?.dueDate || undefined}
+        defaultEnd={draft?.publishAt || draft?.dueDate || undefined}
+        onCreated={(campaign) => {
+          mutateCampaigns();
+          setAddCampaign(campaign.id);
+          if (draft) setDraft({ ...draft, campaignId: campaign.id });
+          notify(`Campaign “${campaign.name}” created`);
+        }}
+      />
+
+      <WorkTypesModal
+        open={typesOpen}
+        onClose={() => setTypesOpen(false)}
+        onChanged={() => {
+          mutateTypes();
+          onChanged();
+        }}
+        notify={notify}
       />
     </div>
   );

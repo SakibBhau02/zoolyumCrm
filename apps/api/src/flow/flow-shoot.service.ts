@@ -196,6 +196,18 @@ export class FlowShootService {
       include: {
         crew: { include: this.crewInclude, orderBy: { createdAt: "asc" } },
         campaign: { select: { id: true, name: true } },
+        deliverables: {
+          include: {
+            deliverable: {
+              select: {
+                id: true,
+                title: true,
+                kind: true,
+                workType: { select: { id: true, name: true } },
+              },
+            },
+          },
+        },
       },
       orderBy: [{ shootDate: "asc" }, { createdAt: "asc" }],
     });
@@ -207,10 +219,33 @@ export class FlowShootService {
       include: {
         crew: { include: this.crewInclude, orderBy: { createdAt: "asc" } },
         campaign: { select: { id: true, name: true } },
+        deliverables: {
+          include: {
+            deliverable: {
+              select: {
+                id: true,
+                title: true,
+                kind: true,
+                workType: { select: { id: true, name: true } },
+              },
+            },
+          },
+        },
       },
     });
     if (!shoot) throw new NotFoundException("Shoot not found");
     return shoot;
+  }
+
+  /** A shoot may only cover deliverables from its own project. */
+  private async assertDeliverables(projectId: string, deliverableIds: string[]) {
+    if (!deliverableIds.length) return;
+    const found = await this.prisma.projectDeliverable.count({
+      where: { id: { in: deliverableIds }, projectId },
+    });
+    if (found !== deliverableIds.length) {
+      throw new BadRequestException("One or more deliverables do not belong to this project");
+    }
   }
 
   // ── writes ───────────────────────────────────────────────────────────
@@ -224,6 +259,8 @@ export class FlowShootService {
     }
     const campaign = await this.assertCampaign(project.clientId, dto.campaignId);
     const equipment = this.cleanEquipment(dto.equipment) ?? [];
+    const deliverableIds = dto.deliverableIds ?? [];
+    await this.assertDeliverables(projectId, deliverableIds);
 
     const shoot = await this.prisma.shoot.create({
       data: {
@@ -244,6 +281,9 @@ export class FlowShootService {
         equipment,
         status: dto.status ?? "PLANNED",
         createdById: actorId,
+        ...(deliverableIds.length
+          ? { deliverables: { create: deliverableIds.map((deliverableId) => ({ deliverableId })) } }
+          : {}),
       },
       include: {
         crew: { include: this.crewInclude },
@@ -286,6 +326,16 @@ export class FlowShootService {
     if (dto.campaignId !== undefined) {
       const campaign = await this.assertCampaign(existing.project.clientId, dto.campaignId);
       data.campaign = campaign ? { connect: { id: campaign.id } } : { disconnect: true };
+    }
+    if (dto.deliverableIds !== undefined) {
+      await this.assertDeliverables(existing.projectId, dto.deliverableIds);
+      await this.prisma.shootDeliverable.deleteMany({ where: { shootId } });
+      if (dto.deliverableIds.length) {
+        await this.prisma.shootDeliverable.createMany({
+          data: dto.deliverableIds.map((deliverableId) => ({ shootId, deliverableId })),
+          skipDuplicates: true,
+        });
+      }
     }
 
     const nextDate =

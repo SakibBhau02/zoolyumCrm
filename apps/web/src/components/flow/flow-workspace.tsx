@@ -6,7 +6,7 @@ import dynamic from "next/dynamic";
 import {
   AlertTriangle, ArrowUpRight, Banknote, Calendar, Camera, CheckCircle2, ChevronDown, ChevronRight, CircleDollarSign, ClipboardList, Download, Eye, Facebook, FileArchive,
   FileSpreadsheet, FileText, Globe, HandCoins, History, Image, Instagram, LayoutGrid, Linkedin, Link2, List, Music2, Pencil, Plus, ReceiptText, RefreshCw,
-  Rocket, Search, Send, SlidersHorizontal, SquareKanban, Trash2, Twitter, Upload, UploadCloud, Users, Wallet, X, Youtube,
+  Rocket, Search, Send, SlidersHorizontal, SquareKanban, Trash2, Twitter, Upload, UploadCloud, Users, Wallet, X, Youtube, BarChart3,
 } from "lucide-react";
 import { apiFetch, API_URL, getToken } from "@/lib/api";
 import { useApi } from "@/lib/use-api";
@@ -1514,6 +1514,9 @@ export default function FlowWorkspace({ projectId }: { projectId?: string }) {
             <Btn variant="ghost" onClick={exportCsv}>
               <Download className="size-3.5" /> Export
             </Btn>
+            <Btn variant="ghost" onClick={() => router.push("/flow/reports")}>
+              <BarChart3 className="size-3.5" /> Production report
+            </Btn>
             <Btn variant="ghost" onClick={() => importRef.current?.click()} className={importing ? "opacity-50" : ""}>
               <Upload className="size-3.5" /> {importing ? "Importing…" : "Import"}
             </Btn>
@@ -2553,6 +2556,11 @@ export default function FlowWorkspace({ projectId }: { projectId?: string }) {
                 projectId={detail.id}
                 clientId={detail.client?.id}
                 shoots={detail.shoots ?? []}
+                deliverables={(detail.deliverables ?? []).map((d) => ({
+                  id: d.id,
+                  title: d.title,
+                  workType: d.workType ? { id: d.workType.id, name: d.workType.name } : null,
+                }))}
                 employees={(employees ?? []).map((e: any) => ({ id: e.id, name: e.name, roleTitle: e.roleTitle }))}
                 onChanged={reload}
                 notify={notify}

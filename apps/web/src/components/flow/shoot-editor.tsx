@@ -130,6 +130,7 @@ export function ShootEditorModal({
   vendors,
   campaigns,
   previousShoots,
+  deliverables = [],
   onClose,
   onSaved,
 }: {
@@ -140,6 +141,7 @@ export function ShootEditorModal({
   vendors: { id: string; name: string }[];
   campaigns: DeliverableCampaignRef[];
   previousShoots: Shoot[];
+  deliverables?: { id: string; title: string; workType?: { id: string; name: string } | null }[];
   onClose: () => void;
   onSaved: (shoot: Shoot) => void;
 }) {
@@ -149,6 +151,7 @@ export function ShootEditorModal({
   const [duration, setDuration] = useState<ShootDuration>("FULL_DAY");
   const [status, setStatus] = useState<ShootStatus>("PLANNED");
   const [campaignId, setCampaignId] = useState("");
+  const [deliverableIds, setDeliverableIds] = useState<string[]>([]);
   const [callTime, setCallTime] = useState("");
   const [wrapTime, setWrapTime] = useState("");
   const [dateLocked, setDateLocked] = useState(false);
@@ -186,6 +189,7 @@ export function ShootEditorModal({
       setNotes(shoot.notes ?? "");
       setEquipment(shoot.equipment ?? []);
       setCrew((shoot.crew ?? []).map(crewToDraft));
+      setDeliverableIds((shoot.deliverables ?? []).map((l) => l.deliverable.id));
     } else {
       setTitle("");
       setShootDate(todayInput());
@@ -193,6 +197,7 @@ export function ShootEditorModal({
       setDuration("FULL_DAY");
       setStatus("PLANNED");
       setCampaignId("");
+      setDeliverableIds([]);
       setCallTime("09:30");
       setWrapTime("18:00");
       setDateLocked(false);
@@ -282,6 +287,7 @@ export function ShootEditorModal({
         description: description.trim() || undefined,
         notes: notes.trim() || undefined,
         equipment,
+        deliverableIds,
       };
       const saved = shoot
         ? await apiFetch<Shoot>(`/flow/shoots/${shoot.id}`, {
@@ -430,6 +436,43 @@ export function ShootEditorModal({
                   </option>
                 ))}
               </Select>
+            </Field>
+
+            <Field
+              label="Deliverables this shoot covers"
+              hint="A shoot day usually serves several pieces — link them so the report counts the shoot days."
+            >
+              <div className="flex max-h-40 flex-col gap-1 overflow-y-auto rounded-xl border border-border/70 p-2">
+                {!deliverables.length ? (
+                  <p className="px-1 py-1 text-meta text-muted-foreground">
+                    No deliverables in this project yet.
+                  </p>
+                ) : (
+                  deliverables.map((d) => (
+                    <label
+                      key={d.id}
+                      className="flex cursor-pointer items-center gap-2 rounded-lg px-1.5 py-1 text-meta hover:bg-muted/60"
+                    >
+                      <input
+                        type="checkbox"
+                        checked={deliverableIds.includes(d.id)}
+                        onChange={(e) =>
+                          setDeliverableIds((prev) =>
+                            e.target.checked ? [...prev, d.id] : prev.filter((id) => id !== d.id)
+                          )
+                        }
+                        className="size-3.5 accent-primary"
+                      />
+                      <span className="min-w-0 flex-1 truncate">{d.title}</span>
+                      {d.workType?.name && (
+                        <span className="shrink-0 text-micro text-muted-foreground">
+                          {d.workType.name}
+                        </span>
+                      )}
+                    </label>
+                  ))
+                )}
+              </div>
             </Field>
           </div>
 

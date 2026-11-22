@@ -180,6 +180,7 @@ export function ShootTab({
   projectId,
   clientId,
   shoots,
+  deliverables = [],
   employees,
   onChanged,
   notify,
@@ -187,6 +188,7 @@ export function ShootTab({
   projectId: string;
   clientId?: string | null;
   shoots: Shoot[];
+  deliverables?: { id: string; title: string; workType?: { id: string; name: string } | null }[];
   employees: { id: string; name: string; roleTitle?: string | null }[];
   onChanged: () => void;
   notify: (message: string) => void;
@@ -357,6 +359,7 @@ export function ShootTab({
         employees={employees}
         vendors={vendors}
         campaigns={campaigns}
+        deliverables={deliverables}
         previousShoots={shoots.filter((s) => s.id !== editing?.id)}
         onClose={() => setEditorOpen(false)}
         onSaved={() => {

@@ -167,6 +167,12 @@ export class PeopleController {
     return this.attendance.recordAttendance(body);
   }
 
+  // Whole-day grid: one request, one row per employee, corrections logged.
+  @Post("attendance/bulk")
+  bulkRecordAttendance(@Body() body: any, @CurrentUser() user: any) {
+    return this.attendance.bulkRecordAttendance(body, user);
+  }
+
   @Post("attendance/kiosk")
   kioskPunch(@Body() body: { action?: string; mode?: string }, @CurrentUser() user: any) {
     return this.attendance.kioskPunch(user, body.action === "out" ? "out" : "in", body.mode === "self" ? "self" : "kiosk");

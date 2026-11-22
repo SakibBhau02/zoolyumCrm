@@ -23,6 +23,7 @@ import type {
   ReportGrouping,
 } from "@/lib/types";
 import { KIND_LABEL } from "./deliverables-tab";
+import { CHANNEL_LABEL } from "./deliverable-meta";
 import { useBranding } from "@/lib/branding-context";
 
 const STATUS_STYLE: Record<string, string> = {
@@ -33,13 +34,19 @@ const STATUS_STYLE: Record<string, string> = {
 
 const GROUPINGS: { value: ReportGrouping; label: string }[] = [
   { value: "CAMPAIGN", label: "Campaign" },
-  { value: "KIND", label: "Type" },
+  { value: "WORK_TYPE", label: "Work type" },
+  { value: "CHANNEL", label: "Channel" },
+  { value: "KIND", label: "Family" },
+  { value: "DATE", label: "Goes live" },
   { value: "OWNER", label: "Owner" },
   { value: "NONE", label: "Flat list" },
 ];
 
 const groupOf = (item: ReportDeliverableItem, groupBy: ReportGrouping | null | undefined) => {
   if (groupBy === "KIND") return KIND_LABEL[item.kind ?? "OTHER"] ?? "Other";
+  if (groupBy === "WORK_TYPE") return item.workTypeName ?? KIND_LABEL[item.kind ?? "OTHER"] ?? "Other";
+  if (groupBy === "CHANNEL") return item.channel ? CHANNEL_LABEL[item.channel] ?? item.channel : "No channel";
+  if (groupBy === "DATE") return item.publishAt ?? item.dueDate ?? "No date";
   if (groupBy === "OWNER") return item.ownerName ?? "Unassigned";
   if (groupBy === "NONE") return "All deliverables";
   return item.campaignName ?? "No campaign";
@@ -245,6 +252,23 @@ function ReportCard({
               </div>
             );
           })}
+        </div>
+      )}
+
+      {/* work-type breakdown — what the client actually got (4 shorts, 1 master…) */}
+      {summary?.byWorkType && Object.keys(summary.byWorkType).length > 1 && (
+        <div className="mt-2 flex flex-wrap gap-1.5">
+          {Object.entries(summary.byWorkType)
+            .sort((a, b) => b[1].total - a[1].total)
+            .map(([name, bucket]) => (
+              <span
+                key={name}
+                className="rounded-full border border-border bg-card px-2 py-0.5 text-micro font-semibold"
+                title={`${bucket.delivered} of ${bucket.total} delivered`}
+              >
+                {name} <span className="tabular-nums text-muted-foreground">{bucket.delivered}/{bucket.total}</span>
+              </span>
+            ))}
         </div>
       )}
 

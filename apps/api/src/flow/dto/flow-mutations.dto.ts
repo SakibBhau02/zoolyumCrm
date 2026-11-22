@@ -19,10 +19,12 @@ import {
 import { Type } from "class-transformer";
 import { PartialType } from "@nestjs/mapped-types";
 import {
+  DeliverableChannel,
   DeliverableKind,
   DeliverableStatus,
   FileApprovalStatus,
   MilestoneStatus,
+  Platform,
   Priority,
   ReportGrouping,
   ReportStatus,
@@ -142,6 +144,21 @@ export class AddDeliverableDto {
   @MaxLength(200)
   objective?: string;
 
+  /** Second axis: short-form vs master film, social post vs website hero. */
+  @IsOptional()
+  @IsString()
+  workTypeId?: string;
+
+  @IsOptional()
+  @IsEnum(DeliverableChannel)
+  channel?: DeliverableChannel;
+
+  @IsOptional()
+  @IsArray()
+  @ArrayMaxSize(9)
+  @IsEnum(Platform, { each: true })
+  platforms?: Platform[];
+
   @IsOptional()
   @IsString()
   campaignId?: string;
@@ -154,9 +171,27 @@ export class AddDeliverableDto {
   @IsDateString()
   dueDate?: string;
 
+  /** When the asset goes live — distinct from the internal due date. */
+  @IsOptional()
+  @IsDateString()
+  publishAt?: string;
+
+  /** Planned shoot days for this deliverable (0 = no shoot needed). */
+  @IsOptional()
+  @IsInt()
+  @Min(0)
+  plannedShootDays?: number;
+
   @IsOptional()
   @IsString()
   ownerId?: string;
+
+  /** Shoots that cover this deliverable. */
+  @IsOptional()
+  @IsArray()
+  @ArrayMaxSize(100)
+  @IsString({ each: true })
+  shootIds?: string[];
 
   @IsOptional()
   @IsBoolean()
@@ -173,6 +208,42 @@ export class UpdateDeliverableDto extends PartialType(AddDeliverableDto) {
   @IsOptional()
   @IsEnum(DeliverableStatus)
   status?: DeliverableStatus;
+}
+
+/** Add or rename a row in the work-type catalog (Control → deliverable types). */
+export class CreateDeliverableTypeDto {
+  @IsEnum(DeliverableKind)
+  kind!: DeliverableKind;
+
+  @IsString()
+  @IsNotEmpty()
+  @MaxLength(80)
+  name!: string;
+
+  @IsOptional()
+  @IsEnum(DeliverableChannel)
+  defaultChannel?: DeliverableChannel | null;
+
+  @IsOptional()
+  @IsInt()
+  @Min(0)
+  defaultShootDays?: number | null;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(20)
+  unit?: string;
+
+  @IsOptional()
+  @IsInt()
+  @Min(0)
+  sortOrder?: number;
+}
+
+export class UpdateDeliverableTypeDto extends PartialType(CreateDeliverableTypeDto) {
+  @IsOptional()
+  @IsBoolean()
+  isActive?: boolean;
 }
 
 /** Paste mode: one row per item, created in a single request. */
@@ -406,6 +477,14 @@ export class CreateShootDto {
   @IsOptional()
   @IsString()
   campaignId?: string;
+
+  /** Deliverables this shoot covers — a shoot can serve several, and a
+   *  deliverable can need several shoot days. */
+  @IsOptional()
+  @IsArray()
+  @ArrayMaxSize(100)
+  @IsString({ each: true })
+  deliverableIds?: string[];
 }
 
 export class UpdateShootDto extends PartialType(CreateShootDto) {}

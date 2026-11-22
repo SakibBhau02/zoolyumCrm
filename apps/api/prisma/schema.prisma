@@ -881,9 +881,19 @@ model ProjectDeliverable {
   /// Why it exists, e.g. Awareness / Launch / Conversion.
   objective     String?
   campaignId    String?
+  /// Second axis: short-form video vs master film, social post vs website hero.
+  workTypeId    String?
+  channel       DeliverableChannel?
+  /// Platforms the finished asset ships to (Facebook, YouTube…).
+  platforms     Platform[]        @default([])
   /// Dates power the Calendar's deliverable lane.
   startDate     DateTime?         @db.Date
   dueDate       DateTime?         @db.Date
+  /// When the asset goes live to the audience. Different from dueDate, which is
+  /// the internal hand-off deadline.
+  publishAt     DateTime?         @db.Date
+  /// How many shoot days this deliverable is planned to need.
+  plannedShootDays Int?
   clientVisible Boolean           @default(false)
   ownerId       String?
   completedAt   DateTime?
@@ -891,12 +901,30 @@ model ProjectDeliverable {
   updatedAt     DateTime          @updatedAt
   project       Project           @relation(fields: [projectId], references: [id], onDelete: Cascade)
   campaign      Campaign?         @relation(fields: [campaignId], references: [id], onDelete: SetNull)
+  workType      DeliverableType?  @relation(fields: [workTypeId], references: [id], onDelete: SetNull)
   tasks         Task[]
+  shootLinks    ShootDeliverable[]
 
   @@index([projectId])
   @@index([dueDate])
+  @@index([publishAt])
   @@index([campaignId])
   @@index([kind])
+  @@index([workTypeId])
+}
+
+/// One shoot can cover several deliverables, and one deliverable can need
+/// several shoot days (a master film shot across two days). The join is what
+/// lets a report say "planned 2 days / actually shot 2 days".
+model ShootDeliverable {
+  shootId       String
+  deliverableId String
+  createdAt     DateTime           @default(now())
+  shoot         Shoot              @relation(fields: [shootId], references: [id], onDelete: Cascade)
+  deliverable   ProjectDeliverable @relation(fields: [deliverableId], references: [id], onDelete: Cascade)
+
+  @@id([shootId, deliverableId])
+  @@index([deliverableId])
 }
 
 enum DeliverableKind {
@@ -905,6 +933,41 @@ enum DeliverableKind {
   PHOTO
   COPY
   OTHER
+}
+
+/// Where the asset actually ships. A square post and a website hero are both
+/// GRAPHIC, so the channel is a second axis rather than more `kind` values.
+enum DeliverableChannel {
+  SOCIAL
+  WEBSITE
+  PRINT
+  APP
+  EMAIL
+  OOH
+  INTERNAL
+}
+
+/// Editable catalog of work types — "Short-form video (Reels/Shorts)",
+/// "Social post — square", "Website hero banner". Kept as a table, not an enum,
+/// so a new type ("Podcast video", "3D render") is one row away, with no deploy.
+model DeliverableType {
+  id              String              @id @default(cuid())
+  kind            DeliverableKind
+  name            String
+  slug            String              @unique
+  /// Pre-fills the deliverable's channel when this type is picked.
+  defaultChannel  DeliverableChannel?
+  /// Planning hint: how many shoot days this kind usually needs.
+  defaultShootDays Int?
+  /// Unit the report counts in — "piece", "minute", "page".
+  unit            String              @default("piece")
+  sortOrder       Int                 @default(0)
+  isActive        Boolean             @default(true)
+  createdAt       DateTime            @default(now())
+  deliverables    ProjectDeliverable[]
+
+  @@index([kind, sortOrder])
+  @@index([isActive])
 }
 
 /// A production call-sheet: when we shoot, how long, who is coming and what
@@ -943,6 +1006,7 @@ model Shoot {
   campaign  Campaign?   @relation(fields: [campaignId], references: [id], onDelete: SetNull)
   createdBy User?       @relation("ShootCreatedBy", fields: [createdById], references: [id])
   crew      ShootCrew[]
+  deliverables ShootDeliverable[]
 
   @@index([projectId, shootDate])
   @@index([campaignId])
@@ -1047,7 +1111,10 @@ model ProjectReport {
 enum ReportGrouping {
   CAMPAIGN
   KIND
+  WORK_TYPE
+  CHANNEL
   OWNER
+  DATE
   NONE
 }
 

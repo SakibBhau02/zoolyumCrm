@@ -504,6 +504,40 @@ export interface Project {
 
 export type DeliverableStatus = "PENDING" | "IN_PROGRESS" | "DELIVERED";
 export type DeliverableKind = "GRAPHIC" | "VIDEO" | "PHOTO" | "COPY" | "OTHER";
+export type DeliverableChannel =
+  | "SOCIAL"
+  | "WEBSITE"
+  | "PRINT"
+  | "APP"
+  | "EMAIL"
+  | "OOH"
+  | "INTERNAL";
+
+/** One row of the editable work-type catalog. */
+export interface DeliverableType {
+  id: string;
+  kind: DeliverableKind;
+  name: string;
+  slug: string;
+  defaultChannel: DeliverableChannel | null;
+  defaultShootDays: number | null;
+  unit: string;
+  sortOrder: number;
+  isActive: boolean;
+  _count?: { deliverables: number };
+}
+
+/** A shoot attached to a deliverable, trimmed for the deliverable list. */
+export interface DeliverableShootRef {
+  shoot: {
+    id: string;
+    title: string;
+    shootDate: string;
+    endDate: string | null;
+    durationType: "HALF_DAY" | "FULL_DAY";
+    status: string;
+  };
+}
 
 export interface DeliverableCampaignRef {
   id: string;
@@ -525,18 +559,33 @@ export interface ProjectDeliverable {
   objective: string | null;
   campaignId: string | null;
   campaign?: DeliverableCampaignRef | null;
+  workTypeId: string | null;
+  workType?: { id: string; name: string; kind: DeliverableKind } | null;
+  channel: DeliverableChannel | null;
+  platforms: string[];
   startDate: string | null;
   dueDate: string | null;
+  /** The day it goes live — distinct from the internal due date. */
+  publishAt: string | null;
+  plannedShootDays: number | null;
   clientVisible: boolean;
   ownerId: string | null;
   completedAt: string | null;
   createdAt: string;
   updatedAt: string;
   tasks?: { id: string; title: string; status: string }[];
+  shootLinks?: DeliverableShootRef[];
 }
 
 export type ReportStatus = "DRAFT" | "FINAL" | "SENT";
-export type ReportGrouping = "CAMPAIGN" | "KIND" | "OWNER" | "NONE";
+export type ReportGrouping =
+  | "CAMPAIGN"
+  | "KIND"
+  | "WORK_TYPE"
+  | "CHANNEL"
+  | "OWNER"
+  | "DATE"
+  | "NONE";
 
 export interface ReportBucket {
   delivered: number;
@@ -568,10 +617,13 @@ export interface ReportDeliverableItem {
   ownerId: string | null;
   ownerName: string | null;
   dueDate: string | null;
+  publishAt?: string | null;
   completedAt?: string | null;
   status?: string;
   tasksDone?: number;
   tasksTotal?: number;
+  workTypeName?: string | null;
+  channel?: DeliverableChannel | null;
 }
 
 export interface ReportShootCrew {
@@ -606,6 +658,8 @@ export interface ReportSummary {
   pending: number;
   total: number;
   byKind: Record<string, ReportKindBucket>;
+  byWorkType?: Record<string, ReportKindBucket>;
+  byChannel?: Record<string, ReportKindBucket>;
   byCampaign: ReportCampaignBucket[];
   byOwner: ReportOwnerBucket[];
   shoots: {
@@ -616,6 +670,93 @@ export interface ReportSummary {
     equipmentCount: number;
   };
   tasksFromDeliverables: { total: number; done: number };
+}
+
+/** One deliverable inside the cross-project production report. */
+export interface ProductionItem {
+  id: string;
+  title: string;
+  topic: string | null;
+  objective: string | null;
+  kind: DeliverableKind | null;
+  channel: DeliverableChannel | null;
+  platforms: string[];
+  workTypeId: string | null;
+  workTypeName: string | null;
+  unit: string;
+  projectId: string;
+  projectName: string;
+  clientId: string;
+  clientName: string;
+  campaignId: string | null;
+  campaignName: string | null;
+  startDate: string | null;
+  dueDate: string | null;
+  publishAt: string | null;
+  plannedShootDays: number | null;
+  shootDays: number;
+  shoots: {
+    id: string;
+    title: string;
+    date: string;
+    endDate: string | null;
+    duration: "HALF_DAY" | "FULL_DAY";
+    status: string;
+    location: string | null;
+    days: number;
+  }[];
+  status: DeliverableStatus;
+  tasksDone: number;
+  tasksTotal: number;
+}
+
+export interface ProductionSheetDay {
+  date: string;
+  publish: { id: string; title: string; projectName: string; campaignName: string | null; status: string }[];
+  due: { id: string; title: string; projectName: string; campaignName: string | null; status: string }[];
+  shoots: { id: string; title: string; projectName: string; location: string | null; status: string }[];
+}
+
+export interface ProductionReport {
+  range: { from: string; to: string };
+  totals: {
+    items: number;
+    delivered: number;
+    pending: number;
+    campaigns: number;
+    shoots: number;
+    plannedShootDays: number;
+    actualShootDays: number;
+  };
+  groupBy: string;
+  groups: {
+    key: string;
+    label: string;
+    items: ProductionItem[];
+    delivered: number;
+    pending: number;
+  }[];
+  sheet: ProductionSheetDay[];
+  campaigns: {
+    campaignId: string | null;
+    name: string;
+    currency: string;
+    budget: number | null;
+    total: number;
+    delivered: number;
+    pending: number;
+    publishDates: string[];
+  }[];
+  workTypes: {
+    workTypeId: string | null;
+    name: string;
+    kind: string | null;
+    unit: string;
+    total: number;
+    delivered: number;
+    pending: number;
+  }[];
+  items: ProductionItem[];
 }
 
 export interface ProjectReport {
@@ -702,6 +843,15 @@ export interface Shoot {
   createdAt: string;
   updatedAt: string;
   crew: ShootCrewMember[];
+  /** Deliverables this shoot covers (join rows). */
+  deliverables?: {
+    deliverable: {
+      id: string;
+      title: string;
+      kind: DeliverableKind | null;
+      workType?: { id: string; name: string } | null;
+    };
+  }[];
 }
 
 export interface Task {

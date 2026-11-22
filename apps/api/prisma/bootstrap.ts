@@ -126,6 +126,62 @@ const EXPENSE_CATEGORIES: {
   { key: "MISC", name: "Miscellaneous", glCode: "5070", subcategories: ["Gifts & Client Relations", "Misc"] },
 ];
 
+/**
+ * Work-type catalog for deliverables. The deliverable form's second step and
+ * every production report read this table, so a production install needs it
+ * populated even though it never runs the demo seed. Rows are editable (and
+ * retirable) from the deliverable screen — these are just sensible defaults.
+ *
+ * `defaultShootDays` is a planning hint; 0 means "no shoot needed".
+ */
+const DELIVERABLE_TYPES: {
+  kind: any;
+  name: string;
+  slug: string;
+  defaultChannel?: any;
+  defaultShootDays?: number;
+  unit?: string;
+  sortOrder: number;
+}[] = [
+  // Graphic
+  { kind: "GRAPHIC", name: "Social post — square (1:1)", slug: "social-post-square", defaultChannel: "SOCIAL", sortOrder: 10 },
+  { kind: "GRAPHIC", name: "Social post — portrait (4:5)", slug: "social-post-portrait", defaultChannel: "SOCIAL", sortOrder: 11 },
+  { kind: "GRAPHIC", name: "Story / Reel cover (9:16)", slug: "story-reel-cover", defaultChannel: "SOCIAL", sortOrder: 12 },
+  { kind: "GRAPHIC", name: "Carousel", slug: "carousel", defaultChannel: "SOCIAL", sortOrder: 13 },
+  { kind: "GRAPHIC", name: "Static ad creative", slug: "static-ad-creative", defaultChannel: "SOCIAL", sortOrder: 14 },
+  { kind: "GRAPHIC", name: "Website hero / banner", slug: "web-banner-hero", defaultChannel: "WEBSITE", sortOrder: 20 },
+  { kind: "GRAPHIC", name: "Landing page section", slug: "landing-page-section", defaultChannel: "WEBSITE", sortOrder: 21 },
+  { kind: "GRAPHIC", name: "Infographic", slug: "infographic", defaultChannel: "WEBSITE", sortOrder: 22 },
+  { kind: "GRAPHIC", name: "Print — flyer / poster", slug: "print-flyer-poster", defaultChannel: "PRINT", sortOrder: 30 },
+  { kind: "GRAPHIC", name: "Packaging", slug: "packaging", defaultChannel: "PRINT", sortOrder: 31 },
+  { kind: "GRAPHIC", name: "Logo / brand identity", slug: "logo-branding", defaultChannel: "INTERNAL", sortOrder: 40 },
+  { kind: "GRAPHIC", name: "Presentation deck", slug: "presentation-deck", defaultChannel: "INTERNAL", sortOrder: 41 },
+
+  // Video
+  { kind: "VIDEO", name: "Short-form video (Reels / Shorts / TikTok)", slug: "short-form-video", defaultChannel: "SOCIAL", defaultShootDays: 1, sortOrder: 10 },
+  { kind: "VIDEO", name: "Long-form video (YouTube)", slug: "long-form-video", defaultChannel: "SOCIAL", defaultShootDays: 1, sortOrder: 11 },
+  { kind: "VIDEO", name: "Master / brand film", slug: "master-brand-film", defaultChannel: "WEBSITE", defaultShootDays: 2, sortOrder: 12 },
+  { kind: "VIDEO", name: "Explainer / motion graphic", slug: "explainer-motion", defaultChannel: "WEBSITE", defaultShootDays: 0, sortOrder: 13 },
+  { kind: "VIDEO", name: "Ad video (15–30s)", slug: "ad-video", defaultChannel: "SOCIAL", defaultShootDays: 1, sortOrder: 14 },
+  { kind: "VIDEO", name: "Testimonial video", slug: "testimonial-video", defaultChannel: "SOCIAL", defaultShootDays: 1, sortOrder: 15 },
+  { kind: "VIDEO", name: "Event coverage", slug: "event-coverage", defaultChannel: "SOCIAL", defaultShootDays: 1, sortOrder: 16 },
+  { kind: "VIDEO", name: "Podcast video", slug: "podcast-video", defaultChannel: "SOCIAL", defaultShootDays: 1, sortOrder: 17 },
+  { kind: "VIDEO", name: "Product demo", slug: "product-demo", defaultChannel: "WEBSITE", defaultShootDays: 1, sortOrder: 18 },
+
+  // Photo
+  { kind: "PHOTO", name: "Product photography", slug: "product-photography", defaultChannel: "WEBSITE", defaultShootDays: 1, sortOrder: 10 },
+  { kind: "PHOTO", name: "Lifestyle / model shoot", slug: "lifestyle-photography", defaultChannel: "SOCIAL", defaultShootDays: 1, sortOrder: 11 },
+  { kind: "PHOTO", name: "Event photography", slug: "event-photography", defaultChannel: "SOCIAL", defaultShootDays: 1, sortOrder: 12 },
+  { kind: "PHOTO", name: "Corporate / team headshots", slug: "corporate-headshots", defaultChannel: "INTERNAL", defaultShootDays: 1, sortOrder: 13 },
+
+  // Copy
+  { kind: "COPY", name: "Social caption", slug: "social-caption", defaultChannel: "SOCIAL", unit: "post", sortOrder: 10 },
+  { kind: "COPY", name: "Blog / article", slug: "blog-article", defaultChannel: "WEBSITE", unit: "article", sortOrder: 11 },
+  { kind: "COPY", name: "Video script", slug: "video-script", defaultChannel: "INTERNAL", unit: "script", sortOrder: 12 },
+  { kind: "COPY", name: "Ad copy", slug: "ad-copy", defaultChannel: "SOCIAL", unit: "ad", sortOrder: 13 },
+  { kind: "COPY", name: "Email campaign", slug: "email-campaign", defaultChannel: "EMAIL", unit: "email", sortOrder: 14 },
+];
+
 const GL_ACCOUNTS: { code: string; name: string; category: any }[] = [
   { code: "1100", name: "Accounts Receivable", category: "ASSET" },
   { code: "1010", name: "Petty Cash", category: "ASSET" },
@@ -282,6 +338,28 @@ async function main() {
     categoriesCreated++;
   }
   console.log(`  expense categories: ${categoriesCreated} created, ${EXPENSE_CATEGORIES.length - categoriesCreated} already present`);
+
+  // Work-type catalog for deliverables — the second step of the deliverable
+  // form and every production report read it. Upsert by slug so a renamed
+  // label does not create a duplicate, and never overwrite a retired row.
+  let typesCreated = 0;
+  for (const type of DELIVERABLE_TYPES) {
+    const found = await prisma.deliverableType.findUnique({ where: { slug: type.slug }, select: { id: true } });
+    if (found) continue;
+    await prisma.deliverableType.create({
+      data: {
+        kind: type.kind,
+        name: type.name,
+        slug: type.slug,
+        defaultChannel: type.defaultChannel ?? null,
+        defaultShootDays: type.defaultShootDays ?? null,
+        unit: type.unit ?? "piece",
+        sortOrder: type.sortOrder,
+      },
+    });
+    typesCreated++;
+  }
+  console.log(`  deliverable types: ${typesCreated} created, ${DELIVERABLE_TYPES.length - typesCreated} already present`);
 
   // Insight defaults (report presets, sync window, alert thresholds).
   await prisma.insightSettings.upsert({ where: { id: "default" }, update: {}, create: { id: "default" } });

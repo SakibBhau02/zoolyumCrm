@@ -35,10 +35,12 @@ import {
   AssignDeliverableTasksDto,
   BulkAddDeliverablesDto,
   BulkAssignTasksDto,
+  CreateDeliverableTypeDto,
   CreateShootDto,
   GenerateReportDto,
   SetFileApprovalDto,
   UpdateDeliverableDto,
+  UpdateDeliverableTypeDto,
   UpdateMilestoneDto,
   UpdateReportDto,
   UpdateShootCrewDto,
@@ -496,6 +498,44 @@ export class FlowController {
   @Get("templates")
   templates() {
     return this.flow.templates();
+  }
+
+  // ── Work-type catalog (the deliverable form's second step) ───────────
+  @Get("deliverable-types")
+  deliverableTypes(@Query("includeInactive") includeInactive?: string) {
+    return this.flow.deliverableTypes(includeInactive === "1" || includeInactive === "true");
+  }
+
+  @Post("deliverable-types")
+  createDeliverableType(@Body() body: CreateDeliverableTypeDto, @CurrentUser() user: AuthUser) {
+    return this.flow.createDeliverableType(body, user?.sub);
+  }
+
+  @Patch("deliverable-types/:id")
+  updateDeliverableType(
+    @Param("id") id: string,
+    @Body() body: UpdateDeliverableTypeDto,
+    @CurrentUser() user: AuthUser
+  ) {
+    return this.flow.updateDeliverableType(id, body, user?.sub);
+  }
+
+  /** Cross-project production report: day / campaign / work-type breakdown. */
+  @Get("production-report")
+  productionReport(
+    @Query()
+    query: {
+      from?: string;
+      to?: string;
+      clientId?: string;
+      projectId?: string;
+      campaignId?: string;
+      workTypeId?: string;
+      channel?: string;
+      groupBy?: string;
+    }
+  ) {
+    return this.flow.productionReport(query);
   }
 
   @Get("managers")

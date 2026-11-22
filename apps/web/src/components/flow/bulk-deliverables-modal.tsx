@@ -4,31 +4,27 @@ import { useMemo, useState } from "react";
 import { ClipboardPaste } from "lucide-react";
 import { apiFetch } from "@/lib/api";
 import { ChipGroup, Field, FormError, Input, Modal, Select, Textarea } from "@/components/ui";
-import type { DeliverableCampaignRef, DeliverableKind } from "@/lib/types";
-
-const KINDS: { value: DeliverableKind; label: string }[] = [
-  { value: "GRAPHIC", label: "Graphic" },
-  { value: "VIDEO", label: "Video" },
-  { value: "PHOTO", label: "Photo" },
-  { value: "COPY", label: "Copy" },
-  { value: "OTHER", label: "Other" },
-];
+import type { DeliverableCampaignRef, DeliverableKind, DeliverableType } from "@/lib/types";
+import { KINDS } from "./deliverable-meta";
 
 export function BulkDeliverablesModal({
   open,
   onClose,
   projectId,
   campaigns,
+  workTypes = [],
   onDone,
 }: {
   open: boolean;
   onClose: () => void;
   projectId: string;
   campaigns: DeliverableCampaignRef[];
+  workTypes?: DeliverableType[];
   onDone: (message: string) => void;
 }) {
   const [text, setText] = useState("");
   const [kind, setKind] = useState<DeliverableKind>("GRAPHIC");
+  const [workTypeId, setWorkTypeId] = useState("");
   const [campaignId, setCampaignId] = useState("");
   const [objective, setObjective] = useState("");
   const [busy, setBusy] = useState(false);
@@ -55,6 +51,7 @@ export function BulkDeliverablesModal({
           items: lines.map((title) => ({
             title: title.slice(0, 200),
             kind,
+            workTypeId: workTypeId || undefined,
             objective: objective.trim() || undefined,
             campaignId: campaignId || undefined,
           })),
@@ -79,7 +76,7 @@ export function BulkDeliverablesModal({
       eyebrow="Bulk paste"
       icon={<ClipboardPaste className="size-5" />}
       title="Add many deliverables at once"
-      subtitle="One line per item — “8 graphics + 4 videos” in two pastes instead of twelve forms."
+      subtitle="One line per item — “8 social posts + 4 short videos” in two pastes instead of twelve forms."
       footer={
         <div className="flex items-center justify-between gap-3">
           <p className="hidden text-meta text-muted-foreground sm:block">
@@ -115,18 +112,40 @@ export function BulkDeliverablesModal({
           <Textarea
             value={text}
             onChange={(e) => setText(e.target.value)}
-            placeholder={"Campus hero post\nScience lab post\nLibrary post\n…"}
+            placeholder={"Eid post — square\nEid post — portrait\nRamadan story cover\n…"}
             rows={8}
             autoFocus
             className="font-normal"
           />
         </Field>
 
-        <Field label="Type for these items">
-          <ChipGroup value={kind} onChange={setKind} options={KINDS} />
+        <Field label="Family for these items">
+          <ChipGroup
+            value={kind}
+            onChange={(v) => {
+              setKind(v);
+              // Never leave a work type from the previous family selected.
+              if (workTypeId && !workTypes.some((t) => t.id === workTypeId && t.kind === v)) {
+                setWorkTypeId("");
+              }
+            }}
+            options={KINDS}
+          />
         </Field>
 
         <div className="grid gap-3 sm:grid-cols-2">
+          <Field label="Work type" hint="Short-form vs master, social vs website">
+            <Select value={workTypeId} onChange={(e) => setWorkTypeId(e.target.value)}>
+              <option value="">No work type</option>
+              {workTypes
+                .filter((t) => t.kind === kind)
+                .map((t) => (
+                  <option key={t.id} value={t.id}>
+                    {t.name}
+                  </option>
+                ))}
+            </Select>
+          </Field>
           <Field label="Campaign" hint="Optional">
             <Select value={campaignId} onChange={(e) => setCampaignId(e.target.value)}>
               <option value="">No campaign</option>
@@ -148,8 +167,8 @@ export function BulkDeliverablesModal({
         </div>
 
         <p className="rounded-xl border border-dashed border-border/70 bg-muted/20 px-3 py-2 text-micro text-muted-foreground">
-          Tip: paste the 8 graphics first, then switch the type to Video and paste the 4 video
-          titles. Topic and objective can be refined per item afterwards.
+          Tip: paste the social graphics first, then switch to Video and paste the short-form
+          titles. Topic and “goes live” dates can be refined per item afterwards.
         </p>
       </div>
     </Modal>

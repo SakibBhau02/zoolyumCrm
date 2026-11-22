@@ -364,6 +364,21 @@ export class FlowService {
               select: { id: true, title: true, status: true },
             },
             campaign: { select: { id: true, name: true } },
+            workType: { select: { id: true, name: true, kind: true } },
+            shootLinks: {
+              include: {
+                shoot: {
+                  select: {
+                    id: true,
+                    title: true,
+                    shootDate: true,
+                    endDate: true,
+                    durationType: true,
+                    status: true,
+                  },
+                },
+              },
+            },
           },
           orderBy: { sortOrder: "asc" },
         },
@@ -377,6 +392,18 @@ export class FlowService {
               orderBy: { createdAt: "asc" },
             },
             campaign: { select: { id: true, name: true } },
+            deliverables: {
+              include: {
+                deliverable: {
+                  select: {
+                    id: true,
+                    title: true,
+                    kind: true,
+                    workType: { select: { id: true, name: true } },
+                  },
+                },
+              },
+            },
           },
           orderBy: [{ shootDate: "asc" }, { createdAt: "asc" }],
         },
@@ -1381,12 +1408,134 @@ export class FlowService {
     return this.prisma.projectTemplate.findMany();
   }
 
+  // ── Work-type catalog ────────────────────────────────────────────────
+  /**
+   * The deliverable form's second step and every production report read this
+   * list. Retired types stay in the table (old deliverables still point at
+   * them) but are hidden from the picker.
+   */
+  async deliverableTypes(includeInactive = false) {
+    return this.prisma.deliverableType.findMany({
+      where: includeInactive ? {} : { isActive: true },
+      orderBy: [{ kind: "asc" }, { sortOrder: "asc" }, { name: "asc" }],
+      include: { _count: { select: { deliverables: true } } },
+    });
+  }
+
+  private typeSlug(name: string) {
+    const base = name
+      .toLowerCase()
+      .normalize("NFKD")
+      .replace(/[^a-z0-9]+/g, "-")
+      .replace(/^-+|-+$/g, "")
+      .slice(0, 60);
+    return base || "type";
+  }
+
+  async createDeliverableType(
+    dto: {
+      kind: any;
+      name: string;
+      defaultChannel?: any;
+      defaultShootDays?: number | null;
+      unit?: string;
+      sortOrder?: number;
+    },
+    actorId?: string
+  ) {
+    const name = dto.name.trim();
+    if (!name) throw new BadRequestException("Name is required");
+    const base = this.typeSlug(name);
+    let slug = base;
+    let suffix = 1;
+    while (await this.prisma.deliverableType.findUnique({ where: { slug }, select: { id: true } })) {
+      slug = `${base}-${++suffix}`;
+    }
+    const row = await this.prisma.deliverableType.create({
+      data: {
+        kind: dto.kind,
+        name,
+        slug,
+        defaultChannel: dto.defaultChannel ?? null,
+        defaultShootDays: dto.defaultShootDays ?? null,
+        unit: dto.unit?.trim() || "piece",
+        sortOrder: dto.sortOrder ?? 100,
+      },
+    });
+    await writeSystemAudit(this.prisma, {
+      actorId, action: "flow.deliverable_type.create", entityType: "DeliverableType", entityId: row.id,
+      after: { name: row.name, kind: row.kind },
+    });
+    return row;
+  }
+
+  async updateDeliverableType(
+    id: string,
+    dto: {
+      kind?: any;
+      name?: string;
+      defaultChannel?: any;
+      defaultShootDays?: number | null;
+      unit?: string;
+      sortOrder?: number;
+      isActive?: boolean;
+    },
+    actorId?: string
+  ) {
+    const existing = await this.prisma.deliverableType.findUnique({ where: { id } });
+    if (!existing) throw new NotFoundException("Work type not found");
+
+    // Changing the family would re-file every deliverable already using it, so
+    // the report would quietly move last month's work. Retire and re-add instead.
+    if (dto.kind !== undefined && dto.kind !== existing.kind) {
+      const used = await this.prisma.projectDeliverable.count({ where: { workTypeId: id } });
+      if (used > 0) {
+        throw new BadRequestException(
+          `"${existing.name}" is already used by ${used} deliverable(s). Create a new work type instead of changing its family.`
+        );
+      }
+    }
+
+    const data: any = {};
+    if (dto.kind !== undefined) data.kind = dto.kind;
+    if (dto.name !== undefined) {
+      const name = dto.name.trim();
+      if (!name) throw new BadRequestException("Name cannot be empty");
+      data.name = name;
+    }
+    if (dto.defaultChannel !== undefined) data.defaultChannel = dto.defaultChannel ?? null;
+    if (dto.defaultShootDays !== undefined) {
+      if (dto.defaultShootDays !== null && (dto.defaultShootDays < 0 || dto.defaultShootDays > 365)) {
+        throw new BadRequestException("Default shoot days must be between 0 and 365");
+      }
+      data.defaultShootDays = dto.defaultShootDays;
+    }
+    if (dto.unit !== undefined) data.unit = dto.unit.trim() || "piece";
+    if (dto.sortOrder !== undefined) data.sortOrder = dto.sortOrder;
+    if (dto.isActive !== undefined) data.isActive = dto.isActive;
+
+    const row = await this.prisma.deliverableType.update({ where: { id }, data });
+    await writeSystemAudit(this.prisma, {
+      actorId, action: "flow.deliverable_type.update", entityType: "DeliverableType", entityId: id,
+      after: { name: row.name, kind: row.kind, isActive: row.isActive },
+    });
+    return row;
+  }
+
   // ── Deliverables (proposal commitments) ──────────────────────────────
   private async assertTasksInProject(projectId: string, taskIds: string[]) {
     if (!taskIds.length) return;
     const found = await this.prisma.task.count({ where: { id: { in: taskIds }, projectId } });
     if (found !== taskIds.length) {
       throw new BadRequestException("One or more tasks do not belong to this project");
+    }
+  }
+
+  private async assertShootsInProject(projectId: string, shootIds: string[]) {
+    if (!shootIds.length) return;
+    const found = await this.prisma.shoot.count({ where: { id: { in: shootIds }, projectId } });
+    if (found !== shootIds.length) {
+      throw new BadRequestException("One or more shoots do not belong to this project");
     }
   }
 
@@ -1433,11 +1582,43 @@ export class FlowService {
     if (dto.topic !== undefined) data.topic = dto.topic?.trim() || null;
     if (dto.objective !== undefined) data.objective = dto.objective?.trim() || null;
     if (campaignId !== undefined) data.campaignId = campaignId;
+
+    // The work type owns the family: picking "Short-form video" must never leave
+    // the deliverable filed under GRAPHIC, or every report silently splits wrong.
+    if (dto.workTypeId !== undefined) {
+      if (!dto.workTypeId) {
+        data.workTypeId = null;
+      } else {
+        const type = await this.prisma.deliverableType.findUnique({
+          where: { id: dto.workTypeId },
+          select: { id: true, name: true, kind: true, defaultChannel: true },
+        });
+        if (!type) throw new NotFoundException("Work type not found");
+        if (dto.kind !== undefined && dto.kind !== type.kind) {
+          throw new BadRequestException(`"${type.name}" is a ${type.kind} work type, not ${dto.kind}`);
+        }
+        data.workTypeId = type.id;
+        if (dto.kind === undefined) data.kind = type.kind;
+        if (dto.channel === undefined && type.defaultChannel) data.channel = type.defaultChannel;
+      }
+    }
+    if (dto.channel !== undefined) data.channel = dto.channel ?? null;
+    if (dto.platforms !== undefined) data.platforms = dto.platforms;
     if (dto.startDate !== undefined) {
       data.startDate = dto.startDate ? dateOnly(dto.startDate, "Start date") : null;
     }
     if (dto.dueDate !== undefined) {
       data.dueDate = dto.dueDate ? dateOnly(dto.dueDate, "Due date") : null;
+    }
+    if (dto.publishAt !== undefined) {
+      data.publishAt = dto.publishAt ? dateOnly(dto.publishAt, "Publish date") : null;
+    }
+    if (dto.plannedShootDays !== undefined) {
+      const days = dto.plannedShootDays;
+      if (days !== null && (days < 0 || days > 365)) {
+        throw new BadRequestException("Planned shoot days must be between 0 and 365");
+      }
+      data.plannedShootDays = days;
     }
     if (dto.ownerId !== undefined) data.ownerId = dto.ownerId || null;
     if (dto.clientVisible !== undefined) data.clientVisible = dto.clientVisible;
@@ -1447,12 +1628,29 @@ export class FlowService {
   private readonly deliverableInclude = {
     tasks: { select: { id: true, title: true, status: true } },
     campaign: { select: { id: true, name: true } },
+    workType: { select: { id: true, name: true, kind: true } },
+    shootLinks: {
+      include: {
+        shoot: {
+          select: {
+            id: true,
+            title: true,
+            shootDate: true,
+            endDate: true,
+            durationType: true,
+            status: true,
+          },
+        },
+      },
+    },
   } as const;
 
   async addDeliverable(projectId: string, dto: AddDeliverableDto, actorId?: string) {
     await this.ensureProject(projectId);
     const taskIds = dto.taskIds ?? [];
+    const shootIds = dto.shootIds ?? [];
     await this.assertTasksInProject(projectId, taskIds);
+    await this.assertShootsInProject(projectId, shootIds);
     const last = await this.prisma.projectDeliverable.findFirst({
       where: { projectId },
       orderBy: { sortOrder: "desc" },
@@ -1465,6 +1663,9 @@ export class FlowService {
         sortOrder: (last?.sortOrder ?? 0) + 1,
         ...data,
         ...(taskIds.length ? { tasks: { connect: taskIds.map((id) => ({ id })) } } : {}),
+        ...(shootIds.length
+          ? { shootLinks: { create: shootIds.map((shootId) => ({ shootId })) } }
+          : {}),
       },
       include: this.deliverableInclude,
     });
@@ -1525,6 +1726,17 @@ export class FlowService {
     if (dto.taskIds !== undefined) {
       await this.assertTasksInProject(existing.projectId, dto.taskIds);
       data.tasks = { set: dto.taskIds.map((id) => ({ id })) };
+    }
+    if (dto.shootIds !== undefined) {
+      await this.assertShootsInProject(existing.projectId, dto.shootIds);
+      // Replace the link set; the shoots themselves are untouched.
+      await this.prisma.shootDeliverable.deleteMany({ where: { deliverableId } });
+      if (dto.shootIds.length) {
+        await this.prisma.shootDeliverable.createMany({
+          data: dto.shootIds.map((shootId) => ({ shootId, deliverableId })),
+          skipDuplicates: true,
+        });
+      }
     }
     const d = await this.prisma.projectDeliverable.update({
       where: { id: deliverableId },
@@ -1700,6 +1912,7 @@ export class FlowService {
           include: {
             tasks: { where: { archivedAt: null }, select: { id: true, status: true } },
             campaign: { select: { id: true, name: true } },
+            workType: { select: { id: true, name: true } },
           },
           orderBy: { sortOrder: "asc" },
         },
@@ -1750,6 +1963,8 @@ export class FlowService {
     type Bucket = { delivered: number; deliveredInPeriod: number; pending: number; total: number };
     const emptyBucket = (): Bucket => ({ delivered: 0, deliveredInPeriod: 0, pending: 0, total: 0 });
     const byKind: Record<string, Bucket> = {};
+    const byWorkType: Record<string, Bucket> = {};
+    const byChannel: Record<string, Bucket> = {};
     const byCampaign = new Map<string, Bucket & { campaignId: string | null; name: string }>();
     const byOwner = new Map<string, Bucket & { employeeId: string | null; name: string }>();
 
@@ -1766,6 +1981,10 @@ export class FlowService {
 
       const kind = d.kind ?? "OTHER";
       const kindBucket = (byKind[kind] ??= emptyBucket());
+      const workTypeKey = d.workType?.name ?? kind;
+      const workTypeBucket = (byWorkType[workTypeKey] ??= emptyBucket());
+      const channelKey = d.channel ?? "NONE";
+      const channelBucket = (byChannel[channelKey] ??= emptyBucket());
       const campKey = d.campaignId ?? "__none";
       const campBucket = byCampaign.get(campKey) ?? {
         ...emptyBucket(),
@@ -1785,21 +2004,28 @@ export class FlowService {
         topic: d.topic,
         objective: d.objective,
         kind: d.kind,
+        workTypeName: d.workType?.name ?? null,
+        channel: d.channel,
         campaignId: d.campaignId,
         campaignName: d.campaign?.name ?? null,
         ownerId: d.ownerId,
         ownerName: d.ownerId ? ownerName.get(d.ownerId) ?? "Unknown" : null,
         dueDate: d.dueDate ? d.dueDate.toISOString() : null,
+        publishAt: d.publishAt ? d.publishAt.toISOString() : null,
         tasksDone: done,
         tasksTotal: d.tasks.length,
       };
 
       kindBucket.total++;
+      workTypeBucket.total++;
+      channelBucket.total++;
       campBucket.total++;
       ownerBucket.total++;
 
       if (status === "DELIVERED") {
         kindBucket.delivered++;
+        workTypeBucket.delivered++;
+        channelBucket.delivered++;
         campBucket.delivered++;
         ownerBucket.delivered++;
         // The section says "Completed this period": work finished before the
@@ -1807,6 +2033,8 @@ export class FlowService {
         const inPeriod = !d.completedAt || (d.completedAt >= start && d.completedAt <= end);
         if (inPeriod) {
           kindBucket.deliveredInPeriod++;
+          workTypeBucket.deliveredInPeriod++;
+          channelBucket.deliveredInPeriod++;
           campBucket.deliveredInPeriod++;
           ownerBucket.deliveredInPeriod++;
           completed.push({
@@ -1817,6 +2045,8 @@ export class FlowService {
         }
       } else {
         kindBucket.pending++;
+        workTypeBucket.pending++;
+        channelBucket.pending++;
         campBucket.pending++;
         ownerBucket.pending++;
         pending.push({ ...item, status });
@@ -1902,6 +2132,8 @@ export class FlowService {
       pending: pending.length,
       total: project.deliverables.length,
       byKind,
+      byWorkType,
+      byChannel,
       byCampaign: [...byCampaign.values()],
       byOwner: [...byOwner.values()],
       shoots: {
@@ -1998,6 +2230,321 @@ export class FlowService {
       actorId, action: "flow.report.delete", entityType: "ProjectReport", entityId: reportId,
     });
     return { ok: true };
+  }
+
+  /**
+   * Cross-project production report — "which day we make what, for which
+   * campaign". Deliberately read-only and computed on demand: the per-project
+   * ProjectReport is the frozen, sendable snapshot; this is the planning view
+   * an owner opens every morning.
+   */
+  async productionReport(query: {
+    from?: string;
+    to?: string;
+    clientId?: string;
+    projectId?: string;
+    campaignId?: string;
+    workTypeId?: string;
+    channel?: string;
+    groupBy?: string;
+  }) {
+    const from = query.from ? dateOnly(query.from, "From") : new Date(Date.now() - 7 * DAY);
+    const to = query.to ? dateOnly(query.to, "To") : new Date(Date.now() + 60 * DAY);
+    if (to < from) throw new BadRequestException("The end date must be on or after the start date");
+
+    const where: any = {
+      OR: [
+        { dueDate: { gte: from, lte: to } },
+        { publishAt: { gte: from, lte: to } },
+        { startDate: { gte: from, lte: to } },
+        { shootLinks: { some: { shoot: { shootDate: { gte: from, lte: to } } } } },
+      ],
+    };
+    if (query.projectId) where.projectId = query.projectId;
+    else if (query.clientId) where.project = { clientId: query.clientId };
+    if (query.campaignId) where.campaignId = query.campaignId;
+    if (query.workTypeId) where.workTypeId = query.workTypeId;
+    if (query.channel) where.channel = query.channel as any;
+
+    const rows = await this.prisma.projectDeliverable.findMany({
+      where,
+      include: {
+        project: {
+          select: { id: true, name: true, client: { select: { id: true, companyName: true } } },
+        },
+        campaign: { select: { id: true, name: true, totalBudget: true, currency: true } },
+        workType: { select: { id: true, name: true, kind: true, unit: true } },
+        shootLinks: {
+          include: {
+            shoot: {
+              select: {
+                id: true,
+                title: true,
+                shootDate: true,
+                endDate: true,
+                durationType: true,
+                status: true,
+                location: true,
+              },
+            },
+          },
+        },
+        tasks: { where: { archivedAt: null }, select: { id: true, status: true } },
+      },
+      orderBy: [{ publishAt: "asc" }, { dueDate: "asc" }],
+      take: 3000,
+    });
+
+    const statusOf = (d: (typeof rows)[number]) => {
+      if (!d.tasks.length) return d.status;
+      const done = d.tasks.filter((t) => t.status === "DONE").length;
+      const active = d.tasks.filter((t) => t.status === "IN_PROGRESS" || t.status === "REVIEW").length;
+      return done === d.tasks.length ? "DELIVERED" : done > 0 || active > 0 ? "IN_PROGRESS" : "PENDING";
+    };
+
+    /** A shoot spanning three calendar days is three shoot days, not one. */
+    const shootDaysOf = (s: { shootDate: Date; endDate: Date | null; durationType: string }) => {
+      if (s.endDate) {
+        const span = Math.round((s.endDate.getTime() - s.shootDate.getTime()) / DAY) + 1;
+        return Math.max(span, 0);
+      }
+      return s.durationType === "HALF_DAY" ? 0.5 : 1;
+    };
+
+    const items = rows.map((d) => {
+      const shoots = d.shootLinks
+        .map((l) => l.shoot)
+        .sort((a, b) => a.shootDate.getTime() - b.shootDate.getTime());
+      return {
+        id: d.id,
+        title: d.title,
+        topic: d.topic,
+        objective: d.objective,
+        kind: d.kind,
+        channel: d.channel,
+        platforms: d.platforms,
+        workTypeId: d.workTypeId,
+        workTypeName: d.workType?.name ?? null,
+        unit: d.workType?.unit ?? "piece",
+        projectId: d.projectId,
+        projectName: d.project.name,
+        clientId: d.project.client.id,
+        clientName: d.project.client.companyName,
+        campaignId: d.campaignId,
+        campaignName: d.campaign?.name ?? null,
+        startDate: d.startDate ? dayKey(d.startDate) : null,
+        dueDate: d.dueDate ? dayKey(d.dueDate) : null,
+        publishAt: d.publishAt ? dayKey(d.publishAt) : null,
+        plannedShootDays: d.plannedShootDays ?? null,
+        shootDays: shoots.reduce((n, s) => n + shootDaysOf(s), 0),
+        shoots: shoots.map((s) => ({
+          id: s.id,
+          title: s.title,
+          date: dayKey(s.shootDate),
+          endDate: s.endDate ? dayKey(s.endDate) : null,
+          duration: s.durationType,
+          status: s.status,
+          location: s.location,
+          days: shootDaysOf(s),
+        })),
+        status: statusOf(d),
+        tasksDone: d.tasks.filter((t) => t.status === "DONE").length,
+        tasksTotal: d.tasks.length,
+      };
+    });
+
+    const groupKeyOf = (item: (typeof items)[number]) => {
+      switch ((query.groupBy ?? "DATE").toUpperCase()) {
+        case "WORK_TYPE":
+          return item.workTypeName ?? item.kind ?? "Unspecified";
+        case "CHANNEL":
+          return item.channel ?? "Unspecified";
+        case "CAMPAIGN":
+          return item.campaignName ?? "No campaign";
+        case "PROJECT":
+          return item.projectName;
+        case "CLIENT":
+          return item.clientName;
+        case "KIND":
+          return item.kind ?? "Unspecified";
+        default:
+          // The day the work is visible to the client: publish, else due, else start.
+          return item.publishAt ?? item.dueDate ?? item.startDate ?? "No date";
+      }
+    };
+
+    const groupsMap = new Map<
+      string,
+      { key: string; label: string; items: typeof items; delivered: number; pending: number }
+    >();
+    for (const item of items) {
+      const key = groupKeyOf(item);
+      const bucket = groupsMap.get(key) ?? { key, label: key, items: [], delivered: 0, pending: 0 };
+      bucket.items.push(item);
+      if (item.status === "DELIVERED") bucket.delivered++;
+      else bucket.pending++;
+      groupsMap.set(key, bucket);
+    }
+    const groups = [...groupsMap.values()].sort((a, b) => a.key.localeCompare(b.key));
+
+    // Day-by-day sheet: what ships, what is due, what we shoot.
+    const sheetMap = new Map<
+      string,
+      {
+        date: string;
+        publish: { id: string; title: string; projectName: string; campaignName: string | null; status: string }[];
+        due: { id: string; title: string; projectName: string; campaignName: string | null; status: string }[];
+        shoots: { id: string; title: string; projectName: string; location: string | null; status: string }[];
+      }
+    >();
+    const inRange = (key: string | null) => {
+      if (!key) return false;
+      const t = new Date(`${key}T00:00:00.000Z`).getTime();
+      return t >= from.getTime() && t <= to.getTime();
+    };
+    const sheetFor = (date: string) => {
+      const bucket =
+        sheetMap.get(date) ?? { date, publish: [], due: [], shoots: [] };
+      sheetMap.set(date, bucket);
+      return bucket;
+    };
+    const brief = (i: (typeof items)[number]) => ({
+      id: i.id,
+      title: i.topic ?? i.title,
+      projectName: i.projectName,
+      campaignName: i.campaignName,
+      status: i.status,
+    });
+    // A shoot that serves three deliverables is still one call-sheet on that
+    // day; the join would otherwise repeat it once per linked deliverable.
+    const seenShootDay = new Set<string>();
+    for (const item of items) {
+      if (inRange(item.publishAt) && item.publishAt) sheetFor(item.publishAt).publish.push(brief(item));
+      if (inRange(item.dueDate) && item.dueDate) sheetFor(item.dueDate).due.push(brief(item));
+      for (const s of item.shoots) {
+        if (!inRange(s.date)) continue;
+        const key = `${s.date}|${s.id}`;
+        if (seenShootDay.has(key)) continue;
+        seenShootDay.add(key);
+        sheetFor(s.date).shoots.push({
+          id: s.id,
+          title: s.title,
+          projectName: item.projectName,
+          location: s.location,
+          status: s.status,
+        });
+      }
+    }
+    const sheet = [...sheetMap.values()].sort((a, b) => a.date.localeCompare(b.date));
+
+    const campaignsMap = new Map<
+      string,
+      {
+        campaignId: string | null;
+        name: string;
+        currency: string;
+        budget: number | null;
+        total: number;
+        delivered: number;
+        pending: number;
+        publishDates: string[];
+      }
+    >();
+    for (const item of items) {
+      const key = item.campaignId ?? "__none";
+      const bucket =
+        campaignsMap.get(key) ??
+        {
+          campaignId: item.campaignId,
+          name: item.campaignName ?? "No campaign",
+          currency: "BDT",
+          budget: null,
+          total: 0,
+          delivered: 0,
+          pending: 0,
+          publishDates: [] as string[],
+        };
+      bucket.total++;
+      if (item.status === "DELIVERED") bucket.delivered++;
+      else bucket.pending++;
+      if (item.publishAt) bucket.publishDates.push(item.publishAt);
+      campaignsMap.set(key, bucket);
+    }
+    // Budget lives on the campaign row, not on the deliverable.
+    const campaignIds = [...campaignsMap.values()].map((c) => c.campaignId).filter(Boolean) as string[];
+    if (campaignIds.length) {
+      const campaigns = await this.prisma.campaign.findMany({
+        where: { id: { in: campaignIds } },
+        select: { id: true, totalBudget: true, currency: true },
+      });
+      const byId = new Map(campaigns.map((c) => [c.id, c]));
+      for (const bucket of campaignsMap.values()) {
+        if (!bucket.campaignId) continue;
+        const c = byId.get(bucket.campaignId);
+        if (!c) continue;
+        bucket.budget = c.totalBudget ? Number(c.totalBudget) : null;
+        bucket.currency = c.currency;
+      }
+    }
+    const campaignsOut = [...campaignsMap.values()]
+      .map((c) => ({
+        ...c,
+        publishDates: [...new Set(c.publishDates)].sort(),
+      }))
+      .sort((a, b) => b.total - a.total);
+
+    const workTypesMap = new Map<
+      string,
+      { workTypeId: string | null; name: string; kind: string | null; unit: string; total: number; delivered: number; pending: number }
+    >();
+    for (const item of items) {
+      const key = item.workTypeId ?? `kind:${item.kind ?? "none"}`;
+      const bucket =
+        workTypesMap.get(key) ??
+        {
+          workTypeId: item.workTypeId,
+          name: item.workTypeName ?? item.kind ?? "Unspecified",
+          kind: item.kind,
+          unit: item.unit,
+          total: 0,
+          delivered: 0,
+          pending: 0,
+        };
+      bucket.total++;
+      if (item.status === "DELIVERED") bucket.delivered++;
+      else bucket.pending++;
+      workTypesMap.set(key, bucket);
+    }
+    const workTypes = [...workTypesMap.values()].sort((a, b) => b.total - a.total);
+
+    const plannedShootDays = items.reduce((n, i) => n + (i.plannedShootDays ?? 0), 0);
+    // Count each call-sheet once: a single shoot day that serves three
+    // deliverables is one shoot day, not three.
+    const shootDayMap = new Map<string, number>();
+    for (const item of items) {
+      for (const s of item.shoots) shootDayMap.set(s.id, s.days);
+    }
+    const actualShootDays = [...shootDayMap.values()].reduce((n, d) => n + d, 0);
+    const shootIds = new Set(items.flatMap((i) => i.shoots.map((s) => s.id)));
+
+    return {
+      range: { from: dayKey(from), to: dayKey(to) },
+      totals: {
+        items: items.length,
+        delivered: items.filter((i) => i.status === "DELIVERED").length,
+        pending: items.filter((i) => i.status !== "DELIVERED").length,
+        campaigns: campaignsOut.filter((c) => c.campaignId).length,
+        shoots: shootIds.size,
+        plannedShootDays,
+        actualShootDays,
+      },
+      groupBy: (query.groupBy ?? "DATE").toUpperCase(),
+      groups,
+      sheet,
+      campaigns: campaignsOut,
+      workTypes,
+      items,
+    };
   }
 
   // ── Scheduled stats reconciliation ───────────────────────────────────

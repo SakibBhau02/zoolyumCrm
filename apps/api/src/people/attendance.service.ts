@@ -211,6 +211,20 @@ export class AttendanceService {
     return { start, end };
   }
 
+  /**
+   * Bounds for a `@db.Date` column (`Attendance.date`).
+   *
+   * Prisma truncates a timestamptz parameter to its UTC date when the column is
+   * a date, so passing the Dhaka-shifted instants above silently drops the last
+   * day of the range — and any single-day range entirely. Date columns therefore
+   * get plain UTC-midnight bounds; punch instants keep using `rangeBounds`.
+   */
+  private dayBounds(days: string[]) {
+    const start = new Date(`${days[0]}T00:00:00.000Z`);
+    const end = new Date(new Date(`${days[days.length - 1]}T00:00:00.000Z`).getTime() + 86400000);
+    return { start, end };
+  }
+
   async attendancePolicy() {
     return this.prisma.attendancePolicy.upsert({
       where: { id: "default" },
@@ -701,13 +715,14 @@ export class AttendanceService {
     const days = this.resolveDays(query);
     if (!days.length) return [];
     const { start, end } = this.rangeBounds(days);
+    const { start: dayStart, end: dayEnd } = this.dayBounds(days);
     const policy = await this.attendancePolicy();
     const threshold = policy.overtimeThresholdMinutes ?? 30;
     const [employees, holidays, leaves, attendance, punches, overrides] = await Promise.all([
       this.prisma.employee.findMany({ where: { employmentStatus: "ACTIVE" } }),
       this.prisma.holiday.findMany({ select: { date: true } }),
       this.prisma.leaveRequest.findMany({ where: { status: "APPROVED", startDate: { lt: new Date(end.getTime() + 86400000) }, endDate: { gte: start } } }),
-      this.prisma.attendance.findMany({ where: { date: { gte: start, lt: end } } }),
+      this.prisma.attendance.findMany({ where: { date: { gte: dayStart, lt: dayEnd } } }),
       this.prisma.punchLog.findMany({ where: { employeeId: { not: null }, punchTime: { gte: start, lt: end } } }),
       this.overrideMap(),
     ]);
@@ -795,9 +810,10 @@ export class AttendanceService {
     const days = this.resolveDays(query);
     if (!days.length) return [];
     const { start, end } = this.rangeBounds(days);
+    const { start: dayStart, end: dayEnd } = this.dayBounds(days);
     const [records, punches, employees, policy] = await Promise.all([
       this.prisma.attendance.findMany({
-        where: { status: "LATE", date: { gte: start, lt: end }, employee: { employmentStatus: { not: "EXITED" } } },
+        where: { status: "LATE", date: { gte: dayStart, lt: dayEnd }, employee: { employmentStatus: { not: "EXITED" } } },
         include: { employee: { select: { id: true, name: true, roleTitle: true, department: true } } },
         orderBy: [{ date: "asc" }, { employee: { name: "asc" } }],
       }),
@@ -865,13 +881,144 @@ export class AttendanceService {
     return result;
   }
 
+  /**
+   * Mark a whole day in one request — the device is down, the office was closed,
+   * or HR is catching up after a week of missed punches. Each entry is a normal
+   * attendance row; an existing row is corrected (and logged) rather than
+   * silently overwritten.
+   */
+  async bulkRecordAttendance(
+    body: {
+      date?: string;
+      entries?: { employeeId: string; status?: AttendanceStatus; checkIn?: string; checkOut?: string }[];
+      reason?: string;
+    },
+    user?: any
+  ) {
+    const allowed: AttendanceStatus[] = ["PRESENT", "ABSENT", "LATE", "HALF_DAY", "WFH"];
+    const entries = Array.isArray(body.entries) ? body.entries : [];
+    if (!entries.length) throw new BadRequestException("No attendance entries were sent");
+    if (entries.length > 500) throw new BadRequestException("Too many entries in one request (max 500)");
+
+    const dayStr = body.date ? assertDay(body.date) : dateStrDhaka(new Date());
+    const date = new Date(`${dayStr}T00:00:00.000Z`);
+    const maxAhead = Date.now() + 31 * 86400000;
+    if (date.getTime() > maxAhead) {
+      throw new BadRequestException("Attendance cannot be marked more than a month ahead");
+    }
+
+    const ids = [...new Set(entries.map((e) => e.employeeId).filter(Boolean))];
+    const employees = await this.prisma.employee.findMany({
+      where: { id: { in: ids } },
+      select: { id: true },
+    });
+    if (employees.length !== ids.length) {
+      throw new BadRequestException("One or more employees do not exist");
+    }
+
+    /** "HH:MM" is Dhaka wall time on that date; the API stores true UTC. */
+    const toInstant = (value?: string) => {
+      if (!value) return undefined;
+      if (!/^\d{2}:\d{2}$/.test(value)) {
+        throw new BadRequestException("checkIn / checkOut must be HH:MM");
+      }
+      const [h, m] = value.split(":").map(Number);
+      if (h > 23 || m > 59) throw new BadRequestException("time must be between 00:00 and 23:59");
+      return new Date(`${dayStr}T${String(h).padStart(2, "0")}:${String(m).padStart(2, "0")}:00+06:00`);
+    };
+
+    const existing = await this.prisma.attendance.findMany({
+      where: { employeeId: { in: ids }, date },
+    });
+    const byEmployee = new Map(existing.map((a) => [a.employeeId, a]));
+
+    let created = 0;
+    let updated = 0;
+    let skipped = 0;
+    const reason = body.reason?.trim() || "Marked in bulk from the day grid";
+
+    for (const entry of entries) {
+      const status = entry.status ?? "PRESENT";
+      if (!allowed.includes(status)) {
+        throw new BadRequestException(`status must be one of ${allowed.join(", ")}`);
+      }
+      const checkInTime = toInstant(entry.checkIn);
+      const checkOutTime = toInstant(entry.checkOut);
+      if (checkInTime && checkOutTime && checkOutTime <= checkInTime) {
+        throw new BadRequestException("Check-out must be after check-in");
+      }
+
+      const current = byEmployee.get(entry.employeeId);
+      if (!current) {
+        await this.prisma.attendance.create({
+          data: {
+            employeeId: entry.employeeId,
+            date,
+            status,
+            checkInTime: checkInTime ?? null,
+            checkOutTime: checkOutTime ?? null,
+            isManuallyCorrected: true,
+            correctedById: user?.sub ?? null,
+          },
+        });
+        created++;
+        continue;
+      }
+
+      const changes: { field: "status" | "checkInTime" | "checkOutTime"; value: any; old: any }[] = [];
+      if (current.status !== status) changes.push({ field: "status", value: status, old: current.status });
+      if (checkInTime !== undefined && current.checkInTime?.getTime() !== checkInTime.getTime()) {
+        changes.push({ field: "checkInTime", value: checkInTime, old: current.checkInTime });
+      }
+      if (checkOutTime !== undefined && current.checkOutTime?.getTime() !== checkOutTime.getTime()) {
+        changes.push({ field: "checkOutTime", value: checkOutTime, old: current.checkOutTime });
+      }
+      if (!changes.length) {
+        skipped++;
+        continue;
+      }
+
+      const correctedFields = Array.from(
+        new Set([...(current.correctedFields ?? []), ...changes.map((c) => c.field)])
+      );
+      await this.prisma.attendance.update({
+        where: { id: current.id },
+        data: {
+          status,
+          ...(checkInTime !== undefined ? { checkInTime } : {}),
+          ...(checkOutTime !== undefined ? { checkOutTime } : {}),
+          isManuallyCorrected: true,
+          correctedFields,
+          correctedById: user?.sub ?? null,
+        },
+      });
+      // One audit row per changed field, same shape as the single correction.
+      await this.prisma.attendanceCorrection.createMany({
+        data: changes.map((c) => ({
+          attendanceId: current.id,
+          employeeId: entry.employeeId,
+          field: c.field,
+          oldValue: c.old == null ? null : String(c.old),
+          newValue: c.value == null ? null : String(c.value),
+          reason,
+          correctedById: user?.sub ?? null,
+        })),
+      });
+      updated++;
+    }
+
+    await invalidatePeopleCache(this.cache);
+    return { date: dayStr, created, updated, skipped, total: entries.length };
+  }
+
   async attendanceMonth(query: { month?: string; days?: string; from?: string; to?: string }) {
     const days = this.resolveDays(query);
     if (!days.length) return [];
     const { start, end } = this.rangeBounds(days);
+    const { start: dayStart, end: dayEnd } = this.dayBounds(days);
     const [records, punches] = await Promise.all([
       this.prisma.attendance.findMany({
-        where: { date: { gte: start, lt: end } },
+        where: { date: { gte: dayStart, lt: dayEnd } },
         include: { employee: { select: { id: true, name: true, roleTitle: true, department: true } } },
         orderBy: [{ date: "asc" }, { employee: { name: "asc" } }],
       }),
@@ -966,13 +1113,14 @@ export class AttendanceService {
       return { employee: emp, range: query, summary: {}, days: [], leaves: [] };
     }
     const { start, end } = this.rangeBounds(days);
+    const { start: dayStart, end: dayEnd } = this.dayBounds(days);
     const policy = await this.attendancePolicy();
     const threshold = policy.overtimeThresholdMinutes ?? 30;
     const expected = this.expectedMinutes(emp, policy);
     const [holidays, leaves, attendance, punches, overrides] = await Promise.all([
       this.prisma.holiday.findMany({ select: { date: true, name: true } }),
       this.prisma.leaveRequest.findMany({ where: { employeeId, status: "APPROVED", startDate: { lt: new Date(end.getTime() + 86400000) }, endDate: { gte: start } } }),
-      this.prisma.attendance.findMany({ where: { employeeId, date: { gte: new Date(`${days[0]}T00:00:00.000Z`), lt: new Date(new Date(`${days[days.length - 1]}T00:00:00.000Z`).getTime() + 86400000) } } }),
+      this.prisma.attendance.findMany({ where: { employeeId, date: { gte: dayStart, lt: dayEnd } } }),
       this.prisma.punchLog.findMany({ where: { employeeId, punchTime: { gte: start, lt: end } }, orderBy: { punchTime: "asc" } }),
       this.overrideMap(),
     ]);
@@ -1211,13 +1359,14 @@ export class AttendanceService {
     );
     if (!days.length) return { range: null, rows: [] };
     const { start, end } = this.rangeBounds(days);
+    const { start: dayStart, end: dayEnd } = this.dayBounds(days);
     const policy = await this.attendancePolicy();
     const threshold = policy.overtimeThresholdMinutes ?? 30;
     const [employees, holidays, leaves, attendance, punches, overrides] = await Promise.all([
       this.prisma.employee.findMany({ where: { employmentStatus: "ACTIVE" } }),
       this.prisma.holiday.findMany({ select: { date: true } }),
       this.prisma.leaveRequest.findMany({ where: { status: "APPROVED", startDate: { lt: new Date(end.getTime() + 86400000) }, endDate: { gte: start } } }),
-      this.prisma.attendance.findMany({ where: { date: { gte: start, lt: end } } }),
+      this.prisma.attendance.findMany({ where: { date: { gte: dayStart, lt: dayEnd } } }),
       this.prisma.punchLog.findMany({ where: { employeeId: { not: null }, punchTime: { gte: start, lt: end } } }),
       this.overrideMap(),
     ]);

@@ -1,7 +1,7 @@
 "use client";
 import Link from "next/link";
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { AlertTriangle, Copy, Cpu, Download, Fingerprint, Plus, RotateCcw, Trash2, TrendingUp, Upload } from "lucide-react";
+import { AlertTriangle, CalendarCheck2, Copy, Cpu, Download, Fingerprint, Plus, RotateCcw, Trash2, TrendingUp, Upload } from "lucide-react";
 import { API_URL, apiFetch } from "@/lib/api";
 import { formatBDT, formatDate, timeAgo } from "@/lib/format";
 import { Avatar, CardShell, SectionTitle, StatusBadge, cn } from "@/components/shared";
@@ -13,6 +13,7 @@ import { usePeopleAccess } from "../_components/permissions";
 import { Pager, TableToolbar, useTable } from "../_components/table-kit";
 import { PeopleHero, PeopleTabs } from "../_components/hero";
 import { AttendanceModal, ImportPunchModal } from "../_components/modals/attendance-modals";
+import { BulkAttendanceModal } from "../_components/modals/bulk-attendance-modal";
 
 /** minutes → "7h 20m" / "45m" / "—" */
 export const fmtDur = (mins?: number | null) => {
@@ -345,6 +346,7 @@ export default function AttendancePage() {
   const [open, setOpen] = useState(false);
   const [edit, setEdit] = useState<any>(null);
   const [importOpen, setImportOpen] = useState(false);
+  const [bulkOpen, setBulkOpen] = useState(false);
   const [kioskBusy, setKioskBusy] = useState(false);
   const [recompBusy, setRecompBusy] = useState(false);
   const [view, setView] = useState<"live" | "report" | "late" | "trends" | "daily" | "punches" | "devices">("report");
@@ -403,7 +405,7 @@ export default function AttendancePage() {
           { label: "Absent", value: rpl ? "—" : overall.absent, sub: overall.unrecorded > 0 ? `${overall.unrecorded} no record` : rangeLabel, tone: overall.absent ? "rose" : "default" },
           { label: "Inside", value: lvLoading ? "—" : `${live?.inside ?? 0}/${live?.total ?? 0}`, sub: "now", tone: "sky" },
         ]}
-        actions={canEdit ? <Btn variant="primary" onClick={() => { setEdit(null); setOpen(true); }}><Plus className="size-3.5" /> Record</Btn> : undefined}
+        actions={canEdit ? <><Btn variant="primary" onClick={() => { setEdit(null); setOpen(true); }}><Plus className="size-3.5" /> Record</Btn><Btn variant="outline" onClick={() => setBulkOpen(true)}><CalendarCheck2 className="size-3.5" /> Day grid</Btn></> : undefined}
       >
         <div className="flex flex-wrap items-center gap-1.5">
           <Input type="month" value={month} onChange={(e) => { setMonth(e.target.value); setRangeDays(null); }} className="w-full sm:!w-40 sm:!py-1 sm:text-meta" />
@@ -659,6 +661,7 @@ export default function AttendancePage() {
         />
       </div>
       <AttendanceModal open={open} onClose={() => { setOpen(false); setEdit(null); }} employees={employees ?? []} edit={edit} onSaved={() => { notify(edit ? "Correction saved" : "Attendance recorded"); setEdit(null); reload(); }} />
+      <BulkAttendanceModal open={bulkOpen} onClose={() => setBulkOpen(false)} employees={employees ?? []} onSaved={(r) => { notify(`${r.created} recorded · ${r.updated} corrected${r.skipped ? ` · ${r.skipped} unchanged` : ""} for ${r.date}`); reload(); }} />
       <ImportPunchModal open={importOpen} onClose={() => setImportOpen(false)} onSaved={(r) => { notify(`Imported ${r.imported} punches${r.unmatched ? ` · ${r.unmatched} unmatched` : ""}`); reload(); }} />
     </div>
   );
