@@ -19,6 +19,7 @@
     "backup": "node scripts/backup.mjs",
     "db:restore": "node scripts/restore.mjs",
     "dev": "node scripts/dev.mjs",
+    "dev:stop": "node scripts/stop-dev.mjs",
     "dev:check": "node scripts/dev.mjs --check",
     "dev:api": "npm run start:dev --prefix apps/api",
     "dev:web": "npm run dev --prefix apps/web",

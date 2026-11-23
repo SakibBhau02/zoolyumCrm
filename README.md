@@ -77,7 +77,7 @@ to change the wait.
 | --- | --- |
 | `Cannot connect to the Docker daemon` | open Docker Desktop, wait for “Engine running”, re-run `npm run setup` |
 | `Can't reach database server at localhost:5544` | `npm run db:up`, then `docker compose ps` to confirm `zoolyum-postgres` is healthy |
-| `EADDRINUSE :3000` / `:4000` | another dev server is running: `npx kill-port 3000 4000` or close the other terminal |
+| `EADDRINUSE :3000` / `:4000` | another dev server is running: `npm run dev:stop` frees both ports (waits until they are released), then `npm run dev` |
 | `Cannot find module '…/dist/…'` | two watch servers are sharing `apps/api/dist`: stop the extra one, then `npm run dev` |
 | Login fails / empty CRM | no users yet: run `npm run db:fresh -- you@company.com "Your Name"` (clean, no demo data) or `npm run db:seed` (demo data) |
 | Migrations out of sync | `npm run db:deploy` (applies pending migrations) |
