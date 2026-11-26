@@ -4,7 +4,7 @@ import Link from "next/link";
 import { useCallback, useEffect, useState } from "react";
 import {
   CalendarDays, CheckCircle2, Clock, FileText, Fingerprint,
-  ListTodo, LogOut, Plus, Send, Target, Video,
+  ListTodo, LogOut, Pencil, Plus, Send, Target, Video,
 } from "lucide-react";
 import { apiFetch } from "@/lib/api";
 import { useApi } from "@/lib/use-api";
@@ -12,6 +12,7 @@ import { formatBDT, formatDate } from "@/lib/format";
 import { Avatar, EmptyState, SkeletonBlock, StatusBadge, cn } from "@/components/shared";
 import { Btn } from "@/components/table";
 import { Field, FormActions, Input, Modal, Select } from "@/components/ui";
+import { ImagePicker } from "@/components/media/image-picker";
 import type { AttendanceDay } from "@/components/people/attendance-heatmap";
 import { DenseCard, PeopleHero } from "../_components/hero";
 import { LEAVE_TYPES, label } from "../_components/constants";
@@ -66,11 +67,119 @@ function DayStrip({ days }: { days: AttendanceDay[] }) {
   );
 }
 
+/**
+ * Self-service profile editor.
+ *
+ * Only "about me" fields are here: HR still owns salary, job title, employment
+ * status and shift, so the form deliberately cannot touch them.
+ */
+function MyProfileModal({ employee, open, onClose, onSaved }: any) {
+  const [f, setF] = useState({
+    name: "",
+    phone: "",
+    education: "",
+    skills: "",
+    emergencyContactName: "",
+    emergencyContactPhone: "",
+    emergencyContactRelation: "",
+  });
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState<string | null>(null);
+  const [photo, setPhoto] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (!open || !employee) return;
+    setErr(null);
+    setPhoto(employee.photoUrl ?? null);
+    setF({
+      name: employee.name ?? "",
+      phone: employee.phone ?? "",
+      education: employee.education ?? "",
+      skills: (employee.skillTags ?? []).join(", "),
+      emergencyContactName: employee.emergencyContactName ?? "",
+      emergencyContactPhone: employee.emergencyContactPhone ?? "",
+      emergencyContactRelation: employee.emergencyContactRelation ?? "",
+    });
+  }, [open, employee]);
+
+  const save = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (f.name.trim().length < 2) return setErr("Enter your full name");
+    setBusy(true);
+    setErr(null);
+    try {
+      await apiFetch("/people/me/profile", {
+        method: "PATCH",
+        body: JSON.stringify({
+          name: f.name.trim(),
+          phone: f.phone.trim() || null,
+          education: f.education.trim() || null,
+          skillTags: f.skills.split(",").map((s) => s.trim()).filter(Boolean),
+          emergencyContactName: f.emergencyContactName.trim() || null,
+          emergencyContactPhone: f.emergencyContactPhone.trim() || null,
+          emergencyContactRelation: f.emergencyContactRelation.trim() || null,
+        }),
+      });
+      onSaved();
+      onClose();
+    } catch (e2: any) {
+      setErr(e2.message ?? "Could not save your profile");
+    } finally {
+      setBusy(false);
+    }
+  };
+
+
+  return (
+    <Modal open={open} onClose={onClose} title="My profile">
+      <form onSubmit={save} className="flex flex-col gap-4">
+        <div className="rounded-xl border border-border/60 bg-muted/20 p-3">
+          <ImagePicker
+            src={photo}
+            name={f.name || "?"}
+            endpoint="/people/me/photo"
+            removeEndpoint="/people/me/photo"
+            shape="circle"
+            sizeClass="size-20"
+            title="My photo"
+            hint="Zoom and drag to frame your face — it appears everywhere your name does"
+            crop
+            onDone={(saved) => {
+              setPhoto(saved?.photoUrl ?? null);
+              onSaved();
+            }}
+          />
+        </div>
+
+        <Field label="Full name"><Input value={f.name} onChange={(e) => setF({ ...f, name: e.target.value })} autoFocus /></Field>
+        <div className="grid gap-4 sm:grid-cols-2">
+          <Field label="Phone"><Input value={f.phone} onChange={(e) => setF({ ...f, phone: e.target.value })} placeholder="+8801…" /></Field>
+          <Field label="Education"><Input value={f.education} onChange={(e) => setF({ ...f, education: e.target.value })} placeholder="BBA, DU" /></Field>
+        </div>
+        <Field label="Skills" hint="Comma separated — shown on the skills matrix and team page">
+          <Input value={f.skills} onChange={(e) => setF({ ...f, skills: e.target.value })} placeholder="Figma, Motion, Copywriting" />
+        </Field>
+        <div className="grid gap-4 sm:grid-cols-3">
+          <Field label="Emergency contact"><Input value={f.emergencyContactName} onChange={(e) => setF({ ...f, emergencyContactName: e.target.value })} /></Field>
+          <Field label="Contact phone"><Input value={f.emergencyContactPhone} onChange={(e) => setF({ ...f, emergencyContactPhone: e.target.value })} /></Field>
+          <Field label="Relation"><Input value={f.emergencyContactRelation} onChange={(e) => setF({ ...f, emergencyContactRelation: e.target.value })} placeholder="Father" /></Field>
+        </div>
+        <p className="text-micro text-muted-foreground">
+          Job title, salary, shift and employment status are managed by HR in Directory. Login email and role live in Control → Users.
+        </p>
+        {err && <p className="text-body font-medium text-rose-400">{err}</p>}
+        <FormActions busy={busy} cancel={onClose} submitLabel="Save profile" />
+      </form>
+    </Modal>
+  );
+}
+
 export default function MySpacePage() {
   const { data, loading, error, mutate } = useApi<any>("/people/me");
   const { flash, notify } = useToast();
   const [busy, setBusy] = useState(false);
   const [leaveOpen, setLeaveOpen] = useState(false);
+  const [profileOpen, setProfileOpen] = useState(false);
 
   const punch = async (action: "in" | "out") => {
     setBusy(true);
@@ -129,6 +238,9 @@ export default function MySpacePage() {
         ]}
         actions={
           <div className="flex items-center gap-2">
+            <Btn variant="outline" onClick={() => setProfileOpen(true)} className="!px-2.5 !py-1.5 text-meta">
+              <Pencil className="size-3.5" /> Edit profile
+            </Btn>
             <TodayPill today={t} />
             {t.isWorkingDay ? (
               t.inside ? (
@@ -318,6 +430,13 @@ export default function MySpacePage() {
         open={leaveOpen}
         onClose={() => setLeaveOpen(false)}
         onSaved={() => { notify("Leave requested — your approver has been notified"); mutate(); }}
+      />
+
+      <MyProfileModal
+        employee={e}
+        open={profileOpen}
+        onClose={() => setProfileOpen(false)}
+        onSaved={() => { notify("Profile updated"); mutate(); }}
       />
     </div>
   );

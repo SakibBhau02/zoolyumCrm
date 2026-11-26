@@ -95,7 +95,8 @@ export default function EmployeeProfileModal({
               shape="circle"
               sizeClass="size-20"
               title="Profile photo"
-              hint="Shown across People, tasks and the team board"
+              hint="Zoom and drag to frame the face — shown across People, tasks and the team board"
+              crop
             />
           </div>
           <div className="grid grid-cols-2 gap-4">
@@ -165,6 +166,12 @@ export default function EmployeeProfileModal({
         <div className="flex flex-col gap-5">
           <div className="grid grid-cols-2 gap-3">
             <div><p className="text-micro font-semibold uppercase tracking-wider text-muted-foreground">Email</p><p className="mt-0.5 text-body">{detail.email ?? "—"}</p></div>
+            <div>
+              <p className="text-micro font-semibold uppercase tracking-wider text-muted-foreground">Login account</p>
+              <p className={`mt-0.5 text-body ${detail.user?.email ? "" : "text-amber-400"}`}>
+                {detail.user?.email ?? "Not linked — assign from Control → Users"}
+              </p>
+            </div>
             <div><p className="text-micro font-semibold uppercase tracking-wider text-muted-foreground">Phone</p><p className="mt-0.5 text-body">{detail.phone ?? "—"}</p></div>
             <div><p className="text-micro font-semibold uppercase tracking-wider text-muted-foreground">Department</p><p className="mt-0.5 text-body">{detail.department ?? "—"}</p></div>
             <div><p className="text-micro font-semibold uppercase tracking-wider text-muted-foreground">Location</p><p className="mt-0.5 text-body">{detail.workLocation ?? "—"}</p></div>

@@ -1,9 +1,11 @@
-import { Injectable, NotFoundException } from "@nestjs/common";
+import { BadRequestException, Injectable, NotFoundException } from "@nestjs/common";
 import { ModuleRef } from "@nestjs/core";
 import { PrismaService } from "../prisma/prisma.service";
+import { CacheService } from "../cache/cache.service";
 import { AttendanceService } from "./attendance.service";
 import { LeaveService } from "./leave.service";
-import { dateStrDhaka, dhakaDayRange } from "./people-utils";
+import { DirectoryService } from "./directory.service";
+import { dateStrDhaka, dhakaDayRange, invalidatePeopleCache } from "./people-utils";
 
 /**
  * Employee self-service ("My space").
@@ -20,8 +22,10 @@ import { dateStrDhaka, dhakaDayRange } from "./people-utils";
 export class MeService {
   constructor(
     private readonly prisma: PrismaService,
+    private readonly cache: CacheService,
     private readonly attendance: AttendanceService,
     private readonly leave: LeaveService,
+    private readonly directory: DirectoryService,
     private readonly moduleRef: ModuleRef
   ) {}
 
@@ -65,6 +69,8 @@ export class MeService {
           id: true, name: true, roleTitle: true, department: true, email: true, phone: true,
           workLocation: true, employmentType: true, employmentStatus: true, joinDate: true,
           shiftStart: true, shiftEnd: true, graceMinutes: true, weeklyOffDays: true, skillTags: true,
+          education: true, emergencyContactName: true, emergencyContactPhone: true, emergencyContactRelation: true,
+          photoUrl: true, photoJxlUrl: true,
           reportingManager: { select: { id: true, name: true } },
           user: { select: { id: true } },
         },
@@ -212,5 +218,88 @@ export class MeService {
       { employeeId: emp.id, leaveType: body.leaveType, startDate: body.startDate, endDate: body.endDate },
       user
     );
+  }
+
+  /**
+   * Self-service profile edit.
+   *
+   * Everyone may correct the details about themselves — name, phone, emergency
+   * contact, education, skills, photo. Anything that affects pay, seniority or
+   * access (salary, roleTitle, employmentStatus, shift, deviceId, reporting
+   * manager) is deliberately NOT in this allowlist and stays with HR in
+   * Directory, because a person cannot promote or re-price themselves.
+   *
+   * The employee id always comes from the JWT, never from the request, so this
+   * can never touch somebody else's record.
+   */
+  async updateOwnProfile(user: any, body: any) {
+    const emp = await this.employeeForUser(user);
+    const data: any = {};
+    const clean = (v: any) => {
+      if (v === null) return null;
+      const s = String(v).trim();
+      return s.length ? s.slice(0, 200) : null;
+    };
+
+    if (body?.name !== undefined) {
+      const name = String(body.name).trim().slice(0, 120);
+      if (name.length < 2) throw new BadRequestException("Enter your full name");
+      data.name = name;
+    }
+    for (const f of [
+      "phone",
+      "emergencyContactName",
+      "emergencyContactPhone",
+      "emergencyContactRelation",
+      "education",
+    ]) {
+      if (body?.[f] !== undefined) data[f] = clean(body[f]);
+    }
+    if (body?.skillTags !== undefined) {
+      const tags = Array.isArray(body.skillTags) ? body.skillTags : String(body.skillTags).split(",");
+      data.skillTags = tags
+        .map((t: any) => String(t).trim())
+        .filter(Boolean)
+        .slice(0, 20);
+    }
+    if (!Object.keys(data).length) throw new BadRequestException("Nothing to update");
+
+    const updated = await this.prisma.employee.update({
+      where: { id: emp.id },
+      data,
+      select: {
+        id: true,
+        name: true,
+        roleTitle: true,
+        phone: true,
+        education: true,
+        skillTags: true,
+        emergencyContactName: true,
+        emergencyContactPhone: true,
+        emergencyContactRelation: true,
+        photoUrl: true,
+        photoJxlUrl: true,
+      },
+    });
+    // Keep the account name in step — the header, comments and audit trail all
+    // read User.name, so letting the two drift looks like a second person.
+    if (data.name) {
+      await this.prisma.user
+        .update({ where: { id: user.sub }, data: { name: data.name } })
+        .catch(() => null);
+    }
+    await invalidatePeopleCache(this.cache);
+    return updated;
+  }
+
+  /** Photo upload/removal for the signed-in employee only. */
+  async setOwnPhoto(user: any, image: { url: string; jxlUrl?: string | null }) {
+    const emp = await this.employeeForUser(user);
+    return this.directory.setPhoto(emp.id, image.url, image.jxlUrl ?? null);
+  }
+
+  async removeOwnPhoto(user: any) {
+    const emp = await this.employeeForUser(user);
+    return this.directory.removePhoto(emp.id);
   }
 }

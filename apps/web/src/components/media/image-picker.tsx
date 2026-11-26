@@ -3,6 +3,8 @@ import { useRef, useState } from "react";
 import { Camera, Loader2, Trash2 } from "lucide-react";
 import { API_URL, apiFetch, getToken } from "@/lib/api";
 import { cn } from "@/components/shared";
+import { usePersonPhotos } from "@/lib/people-photos";
+import { ImageCropModal } from "./image-crop-modal";
 
 /**
  * One image picker for every logo/photo in the app.
@@ -42,6 +44,7 @@ export function ImagePicker({
   hint,
   disabled,
   compact = false,
+  crop = false,
 }: {
   src?: string | null;
   jxlSrc?: string | null;
@@ -56,10 +59,14 @@ export function ImagePicker({
   disabled?: boolean;
   /** Avatar-only variant for tight rows (identity strips, table cells). */
   compact?: boolean;
+  /** Open the zoom/crop editor first — for faces, not for logos or wordmarks. */
+  crop?: boolean;
 }) {
   const fileRef = useRef<HTMLInputElement>(null);
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState<string | null>(null);
+  const [pending, setPending] = useState<File | null>(null);
+  const photos = usePersonPhotos();
   const initials = name
     .split(" ")
     .map((p) => p[0])
@@ -71,11 +78,22 @@ export function ImagePicker({
 
   const pick = async (file?: File | null) => {
     if (!file || disabled) return;
+    // Faces get a zoom/crop step so the avatar frames the person, not the
+    // middle of a group shot.
+    if (crop) {
+      setPending(file);
+      return;
+    }
+    await upload(file);
+  };
+
+  const upload = async (file: File) => {
     setBusy(true);
     setErr(null);
     try {
       const result = await uploadImage(file, endpoint);
       onDone(result);
+      photos.refresh();
     } catch (e: any) {
       setErr(e?.message ?? "Upload failed");
     } finally {
@@ -91,6 +109,7 @@ export function ImagePicker({
     try {
       await apiFetch(removeEndpoint, { method: "DELETE" });
       onDone(null);
+      photos.refresh();
     } catch (e: any) {
       setErr(e?.message ?? "Remove failed");
     } finally {
@@ -162,6 +181,15 @@ export function ImagePicker({
         />
       </div>
       {err && <p className="text-micro font-medium text-rose-400">{err}</p>}
+      <ImageCropModal
+        open={!!pending}
+        file={pending}
+        onCancel={() => setPending(null)}
+        onDone={async (cropped) => {
+          setPending(null);
+          await upload(cropped);
+        }}
+      />
     </div>
   );
 }

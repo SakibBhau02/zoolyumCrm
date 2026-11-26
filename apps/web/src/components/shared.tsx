@@ -2,6 +2,7 @@
 
 import { motion } from "framer-motion";
 import { TrendingDown, TrendingUp } from "lucide-react";
+import { usePersonPhotos } from "@/lib/people-photos";
 
 export function cn(...parts: (string | false | null | undefined)[]): string {
   return parts.filter(Boolean).join(" ");
@@ -313,6 +314,11 @@ export function Avatar({
   jxlSrc?: string | null;
   rounded?: string;
 }) {
+  // Fall back to the shared name → photo map so a person's face follows them
+  // into every list, board and comment that only knows their name.
+  const known = usePersonPhotos().get(name);
+  const photoSrc = src ?? known?.src ?? null;
+  const photoJxl = jxlSrc ?? known?.jxl ?? null;
   const initials = name
     .split(" ")
     .map((p) => p[0])
@@ -320,12 +326,12 @@ export function Avatar({
     .join("")
     .toUpperCase();
   const g = AVATAR_GRADIENTS[name.length % AVATAR_GRADIENTS.length];
-  if (src) {
+  if (photoSrc) {
     return (
       <span className={cn("relative flex shrink-0 overflow-hidden border border-border/50 bg-muted", size, rounded)}>
         <picture>
-          {jxlSrc && <source type="image/jxl" srcSet={jxlSrc} />}
-          <img src={src} alt={name} loading="lazy" className="size-full object-cover" />
+          {photoJxl && <source type="image/jxl" srcSet={photoJxl} />}
+          <img src={photoSrc} alt={name} loading="lazy" className="size-full object-cover" />
         </picture>
       </span>
     );

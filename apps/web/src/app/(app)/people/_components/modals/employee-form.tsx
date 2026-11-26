@@ -6,6 +6,7 @@ import { apiFetch, apiFetchFormData } from "@/lib/api";
 import { Avatar, cn } from "@/components/shared";
 import { Btn } from "@/components/table";
 import { Field, Input, Modal, Select } from "@/components/ui";
+import { ImageCropModal } from "@/components/media/image-crop-modal";
 import { DAYS, EMPLOYMENT_STATUSES, EMPLOYMENT_TYPES, dayShort, label } from "../constants";
 import { usePeopleAccess } from "../permissions";
 
@@ -113,6 +114,7 @@ export function EmployeeModal({
   const [busy, setBusy] = useState(false);
   const [created, setCreated] = useState<any>(null);
   const [photo, setPhoto] = useState<{ file: File; url: string } | null>(null);
+  const [cropFile, setCropFile] = useState<File | null>(null);
   const [draftRestored, setDraftRestored] = useState(false);
   const [managerQ, setManagerQ] = useState("");
   const [banner, setBanner] = useState<string | null>(null);
@@ -464,7 +466,7 @@ export function EmployeeModal({
                     {EMPLOYMENT_TYPES.map((t) => <option key={t} value={t}>{label(t)}</option>)}
                   </Select>
                 </Field>
-                <Field label="Photo" error={errors.photo}>
+                <Field label="Photo" error={errors.photo} hint="You can zoom and reposition after picking a file">
                   <div className="flex items-center gap-2">
                     {photo ? (
                       <img src={photo.url} alt="Selected photo preview" className="size-10 rounded-full object-cover ring-2 ring-border" />
@@ -478,7 +480,7 @@ export function EmployeeModal({
                       type="file"
                       accept="image/*"
                       className="hidden"
-                      onChange={(e) => setPhotoFile(e.target.files?.[0] ?? null)}
+                      onChange={(e) => { const f = e.target.files?.[0] ?? null; e.target.value = ""; if (f) setCropFile(f); }}
                     />
                     <Btn onClick={() => fileRef.current?.click()}>
                       <Camera className="size-3.5" /> {photo ? "Change" : "Upload"}
@@ -644,6 +646,18 @@ export function EmployeeModal({
           </aside>
         </div>
       )}
+
+      <ImageCropModal
+        open={!!cropFile}
+        file={cropFile}
+        title="Adjust profile photo"
+        onCancel={() => setCropFile(null)}
+        onDone={(f) => {
+          setCropFile(null);
+          setPhotoFile(f);
+          setErrors((e) => ({ ...e, photo: "" }));
+        }}
+      />
     </Modal>
   );
 }

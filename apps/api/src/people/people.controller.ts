@@ -62,6 +62,31 @@ export class PeopleController {
     return this.me.applyOwnLeave(user, body);
   }
 
+  /**
+   * Self-service profile edit — the employee id comes from the token, so the
+   * body can never name a different person.
+   */
+  @SkipPermission()
+  @Patch("me/profile")
+  meUpdateProfile(@Body() body: any, @CurrentUser() user: any) {
+    return this.me.updateOwnProfile(user, body);
+  }
+
+  @SkipPermission()
+  @Post("me/photo")
+  @UseInterceptors(FileInterceptor("file", imageUploadOptions("people")))
+  async mePhoto(@UploadedFile() file: Express.Multer.File, @CurrentUser() user: any) {
+    if (!file) throw new BadRequestException("No file uploaded");
+    const image = await optimizeUploadedImage(file, { kind: "avatar", urlPrefix: "/api/media/people" });
+    return this.me.setOwnPhoto(user, image);
+  }
+
+  @SkipPermission()
+  @Delete("me/photo")
+  mePhotoOff(@CurrentUser() user: any) {
+    return this.me.removeOwnPhoto(user);
+  }
+
   @SkipPermission()
   @Post("me/telegram")
   meTelegram(@CurrentUser() user: any) {
