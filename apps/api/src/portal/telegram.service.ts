@@ -45,7 +45,7 @@ export class TelegramService {
   private async call(method: string, body: Record<string, unknown>) {
     const token = await this.token();
     if (!token) throw new BadRequestException("Telegram is not configured");
-    const res = await fetch(`https://api.telegram.org/bot${token}/${method}`, {
+    const res = await fetch(`${this.config.apiOrigin()}/bot${token}/${method}`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify(body),

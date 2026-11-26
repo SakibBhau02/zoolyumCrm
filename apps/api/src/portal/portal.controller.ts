@@ -45,7 +45,7 @@ export class PortalController {
 
   @Post("users")
   createUser(@Body() body: CreatePortalUserDto) {
-    return this.portal.createPortalUser(body.clientContactId, body.password);
+    return this.portal.createPortalUser(body.clientContactId, body.password, body.email);
   }
 
   @Patch("users/:id/password")

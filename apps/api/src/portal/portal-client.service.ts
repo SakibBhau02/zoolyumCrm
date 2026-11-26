@@ -486,17 +486,20 @@ export class PortalClientService {
       : [];
     const dollarPurchases = toClientDollarView(summariseDollarSales(dollarRows));
 
-    // Per-project progress prefers client-visible milestones, then visible tasks,
-    // and only falls back to the stored project percentage.
+    // Per-project progress follows the client-visible task list first (it is the
+    // number the client can count for themselves), then visible milestones, and
+    // only falls back to the stored project percentage. Client-visible
+    // milestones previously took precedence, so a project with one open
+    // milestone and 8/53 completed tasks rendered "0%" next to "53 tasks".
     const projectCards = (canWork ? projects : []).map((p) => {
       const counts = byProject.get(p.id) ?? {};
       const total = Object.keys(counts).reduce((s, k) => s + (counts[k] ?? 0), 0);
       const done = counts["DONE"] ?? 0;
       let progress = Number(p.progress ?? 0);
-      if (p.milestones.length) {
-        progress = Math.round((p.milestones.filter((m: any) => m.status === "COMPLETED").length / p.milestones.length) * 100);
-      } else if (total) {
+      if (total) {
         progress = Math.round((done / total) * 100);
+      } else if (p.milestones.length) {
+        progress = Math.round((p.milestones.filter((m: any) => m.status === "COMPLETED").length / p.milestones.length) * 100);
       }
       const nextMilestone =
         p.milestones
@@ -650,7 +653,10 @@ export class PortalClientService {
     };
     if (query.due === "week") where.dueDate = { gte: now, lte: weekAhead };
     if (query.due === "overdue") where.dueDate = { lt: now };
-    if (query.due && query.due !== "all") where.status = { not: "DONE" };
+    // "Due" windows hide completed work by default, but an explicit status
+    // filter must win: Done + Overdue has to return completed overdue tasks,
+    // not every unfinished task (the old code overwrote the status filter).
+    if (query.due && query.due !== "all" && !query.status) where.status = { not: "DONE" };
 
     const [items, total, grouped] = await Promise.all([
       this.prisma.task.findMany({
@@ -818,10 +824,10 @@ export class PortalClientService {
     return projects.map((p) => {
       const done = p.tasks.filter((t) => t.status === "DONE").length;
       let progress = Number(p.progress ?? 0);
-      if (p.milestones.length) {
-        progress = Math.round((p.milestones.filter((m: any) => m.status === "COMPLETED").length / p.milestones.length) * 100);
-      } else if (p.tasks.length) {
+      if (p.tasks.length) {
         progress = Math.round((done / p.tasks.length) * 100);
+      } else if (p.milestones.length) {
+        progress = Math.round((p.milestones.filter((m: any) => m.status === "COMPLETED").length / p.milestones.length) * 100);
       }
       return {
         id: p.id,
@@ -960,10 +966,10 @@ export class PortalClientService {
 
     const done = project.tasks.filter((t) => t.status === "DONE").length;
     let progress = Number(project.progress ?? 0);
-    if (project.milestones.length) {
-      progress = Math.round((project.milestones.filter((m: any) => m.status === "COMPLETED").length / project.milestones.length) * 100);
-    } else if (project.tasks.length) {
+    if (project.tasks.length) {
       progress = Math.round((done / project.tasks.length) * 100);
+    } else if (project.milestones.length) {
+      progress = Math.round((project.milestones.filter((m: any) => m.status === "COMPLETED").length / project.milestones.length) * 100);
     }
 
     return {
@@ -1173,6 +1179,11 @@ export class PortalClientService {
         templateStyle: (i as any).templateStyle ?? "modern-orange",
         terms: (i as any).terms ?? null,
         notes: i.notes,
+        // Frozen signer for this document (falls back to live branding on the
+        // client, which only matters for invoices written before the snapshot).
+        signatureImageUrl: (i as any).signatureImageUrl ?? null,
+        signerName: (i as any).signerName ?? null,
+        signerTitle: (i as any).signerTitle ?? null,
         project: i.project ? { id: i.project.id, name: i.project.name } : null,
         client: { companyName: i.client.companyName, contacts: i.client.contacts },
         lines: i.lineItems.map((l) => ({

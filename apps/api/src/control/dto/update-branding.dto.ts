@@ -93,7 +93,7 @@ export class UpdateBrandingDto {
   @IsOptional()
   @IsString()
   @Matches(/^(https?:\/\/|\/)[^\s]+$/, { message: "signatureImageUrl must be a valid URL or relative path" })
-  signatureImageUrl?: string;
+  signatureImageUrl?: string | null;
 
   @IsOptional()
   defaultPaymentDetails?: Record<string, any>;

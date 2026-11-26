@@ -571,7 +571,7 @@ export class ControlService {
       if (!oldUrl) return;
       if (newUrl === undefined) return;
       if (oldUrl === newUrl) return;
-      if (!oldUrl.includes("uploads/branding")) return;
+      if (!/\/uploads\//.test(oldUrl)) return;
       try {
         const safe = sanitizeFilename(basename(oldUrl));
         const full = findUploadedFile("branding", safe);
@@ -582,10 +582,24 @@ export class ControlService {
       tryDeleteOld(existing.logoDarkUrl, body.logoDarkUrl);
       tryDeleteOld(existing.logoLightUrl, body.logoLightUrl);
       tryDeleteOld((existing as any).logoUrl, body.logoUrl);
-      tryDeleteOld((existing as any).signatureImageUrl, body.signatureImageUrl);
       tryDeleteOld((existing as any).logoJxlUrl, body.logoJxlUrl);
       tryDeleteOld((existing as any).logoDarkJxlUrl, body.logoDarkJxlUrl);
       tryDeleteOld((existing as any).logoLightJxlUrl, body.logoLightJxlUrl);
+      // A replaced signature stays on disk while any invoice still points at
+      // it: those documents must keep printing the signer they were issued
+      // with, so the file is only cleaned up once nothing references it.
+      const oldSignature = (existing as any).signatureImageUrl as string | null | undefined;
+      if (
+        oldSignature &&
+        body.signatureImageUrl !== undefined &&
+        body.signatureImageUrl !== oldSignature &&
+        /\/uploads\//.test(oldSignature)
+      ) {
+        const stillUsed = await this.prisma.invoice
+          .count({ where: { signatureImageUrl: oldSignature } })
+          .catch(() => 0);
+        if (!stillUsed) tryDeleteOld(oldSignature, body.signatureImageUrl);
+      }
     }
     const result = existing
       ? await this.prisma.brandingConfig.update({ where: { id: existing.id }, data: body })
@@ -593,6 +607,24 @@ export class ControlService {
     await this.prisma.brandingConfig
       .deleteMany({ where: { id: { not: result.id } } })
       .catch(() => null);
+    // A signature is now on file: stamp it onto every invoice that has no
+    // snapshot yet — every invoice issued before this feature, plus anything
+    // created while no signature was configured. Invoices that already carry a
+    // snapshot are deliberately left alone: that is what keeps an already-sent
+    // document unchanged when the signature is replaced later.
+    const signature = typeof body.signatureImageUrl === "string" ? body.signatureImageUrl.trim() : "";
+    if (signature) {
+      await this.prisma.invoice
+        .updateMany({
+          where: { signatureImageUrl: null },
+          data: {
+            signatureImageUrl: signature,
+            signerName: result.authorizedSignerName ?? null,
+            signerTitle: result.authorizedSignerTitle ?? null,
+          },
+        })
+        .catch(() => null);
+    }
     await this.cache.del("control:branding");
     await this.cache.del("control:settings");
     await this.audit(actorId, "branding.update", "Branding", result.id, undefined, {
@@ -781,6 +813,25 @@ export class ControlService {
 
   // ── Users ────────────────────────────────────────────────────────────
 
+  /**
+   * `User.employeeId` is how a login is attached to a People record. It is
+   * unique, so an employee can only own one account — validate up front to
+   * return a readable message instead of a raw Prisma P2002.
+   */
+  private async assertEmployeeLinkable(rawId?: string | null, excludeUserId?: string) {
+    const employeeId = String(rawId ?? "").trim();
+    if (!employeeId) return null;
+    const employee = await this.prisma.employee.findUnique({
+      where: { id: employeeId },
+      select: { id: true, name: true, user: { select: { id: true } } },
+    });
+    if (!employee) throw new BadRequestException("Selected person was not found in the People directory");
+    if (employee.user && employee.user.id !== excludeUserId) {
+      throw new BadRequestException(`${employee.name} already has a login account`);
+    }
+    return employee.id;
+  }
+
   private async assertNotLastOwner(userId: string, action: string) {
     const ownerCount = await this.prisma.user.count({
       where: { role: { name: "Owner" }, isActive: true },
@@ -813,6 +864,7 @@ export class ControlService {
     if (exists) throw new BadRequestException("A user with this email already exists");
     if (!role) throw new BadRequestException("Selected role does not exist");
     await this.assertOwnerRoleGrant(actorId, body.roleId);
+    const employeeId = await this.assertEmployeeLinkable(body.employeeId);
 
     const user = await this.prisma.user.create({
       data: {
@@ -820,15 +872,18 @@ export class ControlService {
         email,
         passwordHash: await bcrypt.hash(body.password, 12),
         roleId: body.roleId,
-        employeeId: body.employeeId ?? null,
+        employeeId,
       },
       include: { role: { select: { name: true } } },
     });
     await this.cache.del("users:list");
+    await this.cache.del("users:list:basic");
+    await this.cache.delPattern("people:employees*");
     await this.audit(actorId, "user.create", "User", user.id, undefined, {
       name: user.name,
       email: user.email,
       role: user.role.name,
+      employeeId: user.employeeId,
     });
     const { passwordHash: _ph, tokenVersion: _tv, ...safe } = user as any;
     return safe;
@@ -840,8 +895,12 @@ export class ControlService {
     await this.assertOwnerTarget(actorId, target.role.name, "modify");
 
     const data: any = {};
-    for (const f of ["name", "email", "roleId", "employeeId"]) {
+    for (const f of ["name", "email", "roleId"]) {
       if (body[f] !== undefined) data[f] = body[f];
+    }
+    // Linking (or unlinking) the People record. Sent as null/"" to detach.
+    if (body.employeeId !== undefined) {
+      data.employeeId = await this.assertEmployeeLinkable(body.employeeId, id);
     }
     if (body.email !== undefined) {
       const email = String(body.email).toLowerCase().trim();
@@ -879,15 +938,23 @@ export class ControlService {
         include: { role: { select: { name: true } } },
       });
     } catch (e: any) {
-      if (e?.code === "P2002") throw new BadRequestException("That email is already in use");
+      if (e?.code === "P2002") {
+        const field = String(e?.meta?.target ?? "");
+        throw new BadRequestException(
+          field.includes("employeeId") ? "That person already has a login account" : "That email is already in use"
+        );
+      }
       throw e;
     }
     await this.cache.del("users:list");
+    await this.cache.del("users:list:basic");
+    await this.cache.delPattern("people:employees*");
     await this.audit(actorId, "user.update", "User", id, { name: target.name, role: target.role.name }, {
       name: user.name,
       email: user.email,
       role: user.role.name,
       isActive: user.isActive,
+      employeeId: user.employeeId,
       passwordChanged: !!body.password,
     });
     const { passwordHash: _ph2, tokenVersion: _tv2, ...safe } = user as any;

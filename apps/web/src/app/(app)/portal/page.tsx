@@ -70,6 +70,7 @@ export default function PortalPage() {
 
   const [passwordModal, setPasswordModal] = useState<{ mode: "create" | "reset"; contact: ClientWithContacts["contacts"][number] } | null>(null);
   const [password, setPassword] = useState("");
+  const [portalEmail, setPortalEmail] = useState("");
   const [showPw, setShowPw] = useState(false);
   const [busy, setBusy] = useState(false);
   const [modalError, setModalError] = useState<string | null>(null);
@@ -146,6 +147,10 @@ export default function PortalPage() {
   const submitPassword = async () => {
     if (!passwordModal || busy) return;
     if (password.length < 8) return setModalError("Password must be at least 8 characters");
+    const needsEmail = passwordModal.mode === "create" && !passwordModal.contact.email;
+    if (needsEmail && !portalEmail.trim()) return setModalError("Enter the email this client will sign in with");
+    if (needsEmail && !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(portalEmail.trim()))
+      return setModalError("Enter a valid email address");
     setBusy(true);
     setModalError(null);
     try {
@@ -155,7 +160,11 @@ export default function PortalPage() {
           : `/portal/users/${passwordModal.contact.portalUser!.id}/password`;
       const body =
         passwordModal.mode === "create"
-          ? { clientContactId: passwordModal.contact.id, password }
+          ? {
+              clientContactId: passwordModal.contact.id,
+              password,
+              ...(needsEmail ? { email: portalEmail.trim() } : {}),
+            }
           : { password };
       await apiFetch(path, {
         method: passwordModal.mode === "create" ? "POST" : "PATCH",
@@ -163,6 +172,7 @@ export default function PortalPage() {
       });
       setPasswordModal(null);
       setPassword("");
+      setPortalEmail("");
       setShowPw(false);
       setPageError(null);
       refresh();
@@ -424,15 +434,24 @@ export default function PortalPage() {
                               </Btn>
                             </>
                           ) : (
-                            <Btn
-                              variant="primary"
-                              className="px-2.5 py-1 text-[11px]"
-                              disabled={!ct.email}
-                              title={ct.email ? undefined : "Add an email to this contact first"}
-                              onClick={() => { setPasswordModal({ mode: "create", contact: ct }); setPassword(""); setShowPw(false); setModalError(null); }}
-                            >
-                              <UserPlus className="size-3.5" /> Create access
-                            </Btn>
+                            <div className="flex items-center gap-2">
+                              {!ct.email && (
+                                <span className="text-[10.5px] font-semibold text-amber-500">no email yet</span>
+                              )}
+                              <Btn
+                                variant="primary"
+                                className="px-2.5 py-1 text-[11px]"
+                                onClick={() => {
+                                  setPasswordModal({ mode: "create", contact: ct });
+                                  setPassword("");
+                                  setPortalEmail(ct.email ?? "");
+                                  setShowPw(false);
+                                  setModalError(null);
+                                }}
+                              >
+                                <UserPlus className="size-3.5" /> Create access
+                              </Btn>
+                            </div>
                           )}
                         </div>
                       </div>
@@ -721,6 +740,16 @@ export default function PortalPage() {
                   : " — a new password for this portal account."}
               </p>
             </div>
+            {passwordModal.mode === "create" && !passwordModal.contact.email && (
+              <Field label="Portal email (login)" hint="This contact has no email yet — it becomes the portal username.">
+                <Input
+                  type="email"
+                  value={portalEmail}
+                  onChange={(e) => setPortalEmail(e.target.value)}
+                  placeholder="contact@client.com"
+                />
+              </Field>
+            )}
             <Field label="Password">
               <div className="relative">
                 <Input

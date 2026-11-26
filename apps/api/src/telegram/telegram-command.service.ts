@@ -29,11 +29,14 @@ export class TelegramCommandService {
 
   async handleUpdate(update: any) {
     try {
+      if (update?.my_chat_member) return await this.onMyChatMember(update.my_chat_member);
       if (update?.callback_query) return await this.onCallback(update.callback_query);
       const msg = update?.message;
       if (!msg?.text) return;
       const chatId = String(msg.chat?.id ?? "");
       if (!chatId) return;
+      const chatType = String(msg.chat?.type ?? "private");
+      const isGroup = chatType === "group" || chatType === "supergroup" || chatType === "channel";
       const text: string = msg.text.trim();
       if (!text.startsWith("/")) return;
 
@@ -42,9 +45,23 @@ export class TelegramCommandService {
       const cmd = rawCmd.replace(/^\//, "").split("@")[0].toLowerCase();
       const arg = rest.join(" ").trim();
 
+      // Personal commands must not leak a person's agenda into the company
+      // group, and an attendance punch has to come from the person's own DM.
+      const PERSONAL = new Set(["in", "checkin", "out", "checkout", "today", "pause", "resume"]);
+      if (isGroup && PERSONAL.has(cmd)) {
+        return await this.reply(chatId, "That is a personal command — open a direct chat with me and send it there.");
+      }
+
       switch (cmd) {
         case "start":
+          if (isGroup) return await this.onGroupConnect(msg, chatId, msg.from);
           return await this.onStart(chatId, arg, msg.from);
+        case "connectgroup":
+        case "linkgroup":
+        case "group":
+          return await this.onGroupConnect(msg, chatId, msg.from);
+        case "id":
+          return await this.reply(chatId, this.chatIdText(msg.chat, chatId));
         case "help":
           return await this.reply(chatId, HELP_TEXT);
         case "today":
@@ -69,8 +86,115 @@ export class TelegramCommandService {
     }
   }
 
+  private chatIdText(chat: any, chatId: string): string {
+    const type = String(chat?.type ?? "private");
+    const label = type === "private" ? "Direct chat" : type === "channel" ? "Channel" : "Group";
+    return [
+      `<b>${label}</b>${chat?.title ? ` — ${h(chat.title)}` : ""}`,
+      `Chat id: <code>${h(chatId)}</code>`,
+      type === "private" ? "" : "Paste this id into Control → Telegram → Company group if you ever need to set it by hand.",
+    ]
+      .filter(Boolean)
+      .join("\n");
+  }
+
   private async reply(chatId: string, text: string, buttons?: { text: string; url?: string; data?: string }[][]) {
     return this.sender.send({ chatId, text, kind: "command", buttons });
+  }
+
+  // ── group setup ───────────────────────────────────────────────────────
+  /**
+   * Fired when the bot itself is added to / removed from a group. This is what
+   * makes setup one step: the owner adds the bot and the group is connected
+   * without typing any id — the person who added it must already be linked to
+   * an Owner/HR/Admin account, so a random group cannot hijack the feed.
+   */
+  private async onMyChatMember(u: any) {
+    const chat = u?.chat;
+    const chatId = String(chat?.id ?? "");
+    if (!chatId) return;
+    const isGroup = ["group", "supergroup", "channel"].includes(String(chat?.type ?? ""));
+    if (!isGroup) return;
+    const status = String(u?.new_chat_member?.status ?? "");
+    const added = status === "member" || status === "administrator";
+    const removed = status === "left" || status === "kicked";
+
+    if (removed) {
+      const cfg = await this.config.getConfig(true);
+      if (cfg.defaultChatId === chatId) {
+        await this.config.updateConfig({ defaultChatId: null, groupTitle: "" } as any).catch(() => null);
+      }
+      return;
+    }
+    if (!added) return;
+
+    const fromId = String(u?.from?.id ?? "");
+    const link = fromId ? await this.links.findByChat(fromId) : null;
+    const role = link?.user?.role?.name ?? "";
+    if (!/(owner|control|hr|admin)/i.test(role)) {
+      return this.reply(
+        chatId,
+        "I can post here, but an Owner/HR/Admin has to connect this group first.\n\n" +
+          "Open Zoolyum → Control → Telegram → <b>Link my Telegram</b>, link your chat, then add me again or send /start here."
+      ).catch(() => null);
+    }
+    const title = String(chat?.title ?? "");
+    try {
+      await this.config.updateConfig({ defaultChatId: chatId, groupTitle: title, groupMentions: true } as any);
+    } catch {
+      return; // token/permission problem — /start would report it to the user
+    }
+    await this.reply(
+      chatId,
+      [
+        "✅ <b>Company group connected</b>",
+        title ? `Group: <b>${h(title)}</b>` : "",
+        `Chat id: <code>${h(chatId)}</code>`,
+        "",
+        "Zoolyum broadcasts, notifications and @mentions will arrive here. Manage it in Control → Telegram.",
+      ]
+        .filter(Boolean)
+        .join("\n")
+    ).catch(() => null);
+  }
+
+  /**
+   * A group message is the only way Telegram reveals the group chat id, so the
+   * owner adds the bot and sends `/start` (or `/id`) there. Only a linked
+   * Owner/HR/Admin may bind the group — otherwise any member could redirect the
+   * company feed.
+   */
+  private async onGroupConnect(msg: any, groupChatId: string, from: any) {
+    const senderChatId = String(from?.id ?? "");
+    const link = senderChatId ? await this.links.findByChat(senderChatId) : null;
+    if (!link?.userId) {
+      return this.reply(
+        groupChatId,
+        "First connect your own Telegram in Zoolyum (People → your profile → Telegram → Connect), then send /start here again."
+      );
+    }
+    const role = link.user?.role?.name ?? "";
+    if (!/(owner|control|hr|admin)/i.test(role)) {
+      return this.reply(groupChatId, "Only an Owner, HR/Admin or Control user can connect the company group.");
+    }
+    const title = String(msg.chat?.title ?? "");
+    try {
+      await this.config.updateConfig({ defaultChatId: groupChatId, groupTitle: title, groupMentions: true });
+    } catch (e: any) {
+      return this.reply(groupChatId, `Could not save the group: ${h(e?.message ?? "unknown error")}`);
+    }
+    return this.reply(
+      groupChatId,
+      [
+        "✅ <b>Company group connected</b>",
+        title ? `Group: <b>${h(title)}</b>` : "",
+        `Chat id: <code>${h(groupChatId)}</code>`,
+        "",
+        "Zoolyum broadcasts and @mentions will arrive here. You can turn mention alerts off in Control → Telegram.",
+      ]
+        .filter(Boolean)
+        .join("\n")
+    );
   }
 
   // ── /start ────────────────────────────────────────────────────────────
@@ -239,6 +363,9 @@ const HELP_TEXT = [
   "/in — check in",
   "/out — check out",
   "/who — who is in the office now",
+  "/id — show this chat's id (use it to connect a group)",
   "/pause — mute notifications",
   "/resume — unmute",
+  "",
+  "Personal commands work in a direct chat. In the company group use /who, /id or /start (admins).",
 ].join("\n");

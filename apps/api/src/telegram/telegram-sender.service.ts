@@ -42,6 +42,19 @@ export class TelegramSenderService {
       .replace(/>/g, "&gt;");
   }
 
+  /**
+   * A real Telegram mention. Usernames are optional in Telegram, so the only
+   * reliable way to ping a staff member in a group is the numeric user id —
+   * which is exactly the chat id of their private chat with the bot.
+   */
+  static mention(chatId: string, name: string): string {
+    const safe = String(name || "teammate")
+      .replace(/&/g, "&amp;")
+      .replace(/</g, "&lt;")
+      .replace(/>/g, "&gt;");
+    return `<a href="tg://user?id=${encodeURIComponent(chatId)}">${safe}</a>`;
+  }
+
   private split(text: string): string[] {
     if (text.length <= MAX_CHUNK) return [text];
     const out: string[] = [];
@@ -147,6 +160,12 @@ export class TelegramSenderService {
     });
   }
 
+  /** Read one automation switch (used by callers that decide whether to send). */
+  async autoEnabled(key: keyof import("./telegram-config.service").TgAuto): Promise<boolean> {
+    const cfg = await this.config.getConfig();
+    return !!cfg.enabled && !!cfg.auto?.[key];
+  }
+
   /** Send to a staff user (resolves their linked chat, if any). */
   async sendToUser(userId: string, opts: { text: string; kind?: string; title?: string; buttons?: TgButton[][]; disablePreview?: boolean }) {
     const chat = await this.chatForUser(userId);
@@ -166,6 +185,29 @@ export class TelegramSenderService {
     const cfg = await this.config.getConfig();
     if (!cfg.defaultChatId) return { ok: false, skipped: "no-default-chat" } as TgSendResult;
     return this.send({ ...opts, chatId: cfg.defaultChatId });
+  }
+
+  /** Company group (explicit id, or the connected one from config). */
+  async sendToGroup(opts: { text: string; kind?: string; title?: string; buttons?: TgButton[][]; chatId?: string }) {
+    const cfg = await this.config.getConfig();
+    const chatId = opts.chatId?.trim() || cfg.defaultChatId;
+    if (!chatId) return { ok: false, skipped: "no-group" } as TgSendResult;
+    return this.send({ text: opts.text, kind: opts.kind ?? "group", title: opts.title, buttons: opts.buttons, chatId });
+  }
+
+  /**
+   * Mention a person in the company group when they receive an in-app
+   * notification. Opt-in (`auto.groupMentions`) so the group is not spammed
+   * unless the owner asks for it.
+   */
+  async notifyGroupMention(userId: string, title: string, message: string) {
+    const cfg = await this.config.getConfig();
+    if (!cfg.enabled || !cfg.auto.groupMentions || !cfg.defaultChatId) return { ok: false, skipped: "off" } as TgSendResult;
+    const chatId = await this.chatForUser(userId);
+    if (!chatId) return { ok: false, skipped: "not-linked" } as TgSendResult;
+    const user = await this.prisma.user.findUnique({ where: { id: userId }, select: { name: true } });
+    const text = `🔔 ${TelegramSenderService.mention(chatId, user?.name ?? "Teammate")}\n<b>${TelegramSenderService.h(title)}</b>\n${TelegramSenderService.h(message)}`;
+    return this.send({ chatId: cfg.defaultChatId, text, kind: "group-mention", title });
   }
 
   async chatForUser(userId: string): Promise<string | null> {

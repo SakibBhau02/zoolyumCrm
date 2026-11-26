@@ -1123,6 +1123,48 @@ function InvoiceCompanyProfileSection({ notify }: { notify: (msg: string) => voi
       };
     });
 
+  /**
+   * One PATCH payload for the whole invoice profile. `signatureImageUrl` is
+   * passed in explicitly so the upload handler can persist the freshly
+   * uploaded file without waiting for the user to press Save.
+   */
+  const buildPayload = (signatureImageUrl: string) => {
+    const trim = (v: string) => v.trim() || null;
+    const pay: Record<string, any> = {};
+    const providers = f.payWalletProviders ?? [];
+    // One number can serve several providers; `method` stays the primary one
+    // for the ledger, the full list drives the invoice line.
+    pay.method = providers[0] || (f.payMethod.trim() || "BANK_TRANSFER");
+    if (providers.length) pay.mobileWalletProviders = providers;
+    if (f.payBankName.trim()) pay.bankName = f.payBankName.trim();
+    if (f.payAccountName.trim()) pay.accountName = f.payAccountName.trim();
+    if (f.payAccountNumber.trim()) pay.accountNumber = f.payAccountNumber.trim();
+    if (f.payBranch.trim()) pay.branch = f.payBranch.trim();
+    if (f.payRoutingNumber.trim()) pay.routingNumber = f.payRoutingNumber.trim();
+    if (f.payMobileWalletNumber.trim()) pay.mobileWalletNumber = f.payMobileWalletNumber.trim();
+    return {
+      tagline: trim(f.tagline), email: trim(f.email), phone: trim(f.phone),
+      address: trim(f.address), city: trim(f.city), country: trim(f.country),
+      taxId: trim(f.taxId), website: trim(f.website),
+      authorizedSignerName: trim(f.authorizedSignerName), authorizedSignerTitle: trim(f.authorizedSignerTitle),
+      // Empty string means "remove the signature"; the API accepts null.
+      signatureImageUrl: signatureImageUrl.trim() || null,
+      defaultCurrency: trim(f.defaultCurrency),
+      defaultNotes: trim(f.defaultNotes), defaultTerms: trim(f.defaultTerms),
+      defaultPaymentDetails: Object.keys(pay).length ? pay : null,
+    };
+  };
+
+  const persist = async (signatureImageUrl: string, message: string) => {
+    await apiFetch("/control/branding", {
+      method: "PATCH",
+      body: JSON.stringify(buildPayload(signatureImageUrl)),
+    });
+    notify(message);
+    await queryClient.invalidateQueries({ queryKey: ["branding"] });
+    await refresh();
+  };
+
   const handleSigFile = async (file: File) => {
     const allowed = ["image/png", "image/jpeg", "image/webp"];
     if (!allowed.includes(file.type)) return notify("Only png, jpeg, webp images are allowed");
@@ -1133,7 +1175,9 @@ function InvoiceCompanyProfileSection({ notify }: { notify: (msg: string) => voi
     try {
       const res = await apiFetchFormData<{ url: string }>("/control/branding/upload", fd);
       set("signatureImageUrl", res.url);
-      notify("Signature uploaded");
+      // Save immediately: uploading the signature is the action the user took,
+      // and expecting a second "Save" click silently lost it before.
+      await persist(res.url, "Signature applied to every invoice");
     } catch (e: any) {
       notify(e.message ?? "Upload failed");
     } finally {
@@ -1145,36 +1189,21 @@ function InvoiceCompanyProfileSection({ notify }: { notify: (msg: string) => voi
     e.preventDefault();
     setBusy(true);
     try {
-      const trim = (v: string) => v.trim() || null;
-      const pay: Record<string, any> = {};
-      const providers = f.payWalletProviders ?? [];
-      // One number can serve several providers; `method` stays the primary one
-      // for the ledger, the full list drives the invoice line.
-      pay.method = providers[0] || (f.payMethod.trim() || "BANK_TRANSFER");
-      if (providers.length) pay.mobileWalletProviders = providers;
-      if (f.payBankName.trim()) pay.bankName = f.payBankName.trim();
-      if (f.payAccountName.trim()) pay.accountName = f.payAccountName.trim();
-      if (f.payAccountNumber.trim()) pay.accountNumber = f.payAccountNumber.trim();
-      if (f.payBranch.trim()) pay.branch = f.payBranch.trim();
-      if (f.payRoutingNumber.trim()) pay.routingNumber = f.payRoutingNumber.trim();
-      if (f.payMobileWalletNumber.trim()) pay.mobileWalletNumber = f.payMobileWalletNumber.trim();
-      await apiFetch("/control/branding", {
-        method: "PATCH",
-        body: JSON.stringify({
-          tagline: trim(f.tagline), email: trim(f.email), phone: trim(f.phone),
-          address: trim(f.address), city: trim(f.city), country: trim(f.country),
-          taxId: trim(f.taxId), website: trim(f.website),
-          authorizedSignerName: trim(f.authorizedSignerName), authorizedSignerTitle: trim(f.authorizedSignerTitle),
-          signatureImageUrl: trim(f.signatureImageUrl), defaultCurrency: trim(f.defaultCurrency),
-          defaultNotes: trim(f.defaultNotes), defaultTerms: trim(f.defaultTerms),
-          defaultPaymentDetails: Object.keys(pay).length ? pay : null,
-        }),
-      });
-      notify("Invoice company profile saved");
-      await queryClient.invalidateQueries({ queryKey: ["branding"] });
-      await refresh();
+      await persist(f.signatureImageUrl, "Invoice company profile saved");
     } catch (e2: any) {
       notify(e2.message ?? "Save failed");
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const removeSignature = async () => {
+    setBusy(true);
+    try {
+      set("signatureImageUrl", "");
+      await persist("", "Signature removed from new invoices");
+    } catch (e2: any) {
+      notify(e2.message ?? "Could not remove the signature");
     } finally {
       setBusy(false);
     }
@@ -1211,7 +1240,7 @@ function InvoiceCompanyProfileSection({ notify }: { notify: (msg: string) => voi
               <div className="flex flex-col gap-2">
                 <input ref={sigInputRef} type="file" accept="image/png,image/jpeg,image/webp" className="hidden" onChange={(e) => { const file = e.target.files?.[0]; if (file) handleSigFile(file); e.target.value = ""; }} />
                 <Btn type="button" variant="outline" className="w-fit" onClick={() => sigInputRef.current?.click()}>{uploading ? "Uploading…" : sigPreview ? "Replace signature" : "Upload signature"}</Btn>
-                {sigPreview && <Btn type="button" variant="ghost" className="w-fit" onClick={() => set("signatureImageUrl", "")}>Remove</Btn>}
+                {sigPreview && <Btn type="button" variant="ghost" className="w-fit" onClick={() => void removeSignature()}>Remove</Btn>}
               </div>
             </div>
           </div>
@@ -1268,10 +1297,10 @@ function SignatureTips() {
       />
       <ul className="mt-2 flex flex-col gap-2 text-body leading-relaxed text-muted-foreground">
         <li>• Upload a transparent PNG cropped tight around the signature — it is scaled into a 40 × 13 mm slot without stretching.</li>
-        <li>• The signer name and title print under the rule, centred on the same vertical axis as the image.</li>
-        <li>• Leave “Signature image” empty to print the cursive “Authorized Representative” fallback instead.</li>
+        <li>• Uploading saves immediately and stamps the signature onto every existing invoice that has none yet.</li>
+        <li>• New invoices copy the signature that is live on the day they are created — replacing it later never changes an invoice that was already issued.</li>
+        <li>• Leave "Signature image" empty to print the cursive "Authorized Representative" fallback instead.</li>
         <li>• Every invoice is A4 (210 × 297 mm); the print view uses 10 mm page margins so columns never re-flow.</li>
-        <li>• Changes apply to the next download immediately — reopen the invoice if an old PDF is still open.</li>
       </ul>
     </CardShell>
   );
@@ -1926,20 +1955,56 @@ function SettingsTab({ settings, settingsLoading, settingsError, saving, onSave,
   );
 }
 
-function UserFormModal({ open, onClose, roles, initial, onSaved }: any) {
-  const [f, setF] = useState({ name: "", email: "", password: "", roleId: "", isActive: true });
+function UserFormModal({ open, onClose, roles, employees, users, initial, onSaved }: any) {
+  const [f, setF] = useState({ name: "", email: "", password: "", roleId: "", employeeId: "", isActive: true });
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState<string | null>(null);
   const editing = !!initial;
+  // One login per person: hide People records that another account already owns.
+  const takenBy = useMemo(() => {
+    const map = new Map<string, string>();
+    for (const u of users ?? []) {
+      if (u.employee?.id && u.id !== initial?.id) map.set(u.employee.id, u.name);
+    }
+    return map;
+  }, [users, initial?.id]);
+  const selectable = useMemo(
+    () => (employees ?? []).filter((e: any) => !takenBy.has(e.id) || e.id === f.employeeId),
+    [employees, takenBy, f.employeeId]
+  );
   useEffect(() => {
     if (!open) return;
     setErr(null);
+    // Least privilege by default: creating a login should not silently mint a
+    // second Owner. Roles are listed oldest-first, so roles[0] was always Owner.
+    const defaultRoleId =
+      (roles ?? []).find((r: any) => r.name === "Team Member")?.id ??
+      (roles ?? []).find((r: any) => r.name !== "Owner")?.id ??
+      (roles ?? [])[0]?.id ??
+      "";
     setF(
       initial
-        ? { name: initial.name, email: initial.email, password: "", roleId: initial.roleId ?? "", isActive: initial.isActive }
-        : { name: "", email: "", password: "", roleId: roles?.[0]?.id ?? "", isActive: true }
+        ? {
+            name: initial.name,
+            email: initial.email,
+            password: "",
+            roleId: initial.roleId ?? initial.role?.id ?? "",
+            employeeId: initial.employeeId ?? initial.employee?.id ?? "",
+            isActive: initial.isActive,
+          }
+        : { name: "", email: "", password: "", roleId: defaultRoleId, employeeId: "", isActive: true }
     );
-  }, [open, initial]);
+  }, [open, initial, roles]);
+  const pickEmployee = (employeeId: string) => {
+    const person = (employees ?? []).find((e: any) => e.id === employeeId);
+    setF((prev) => ({
+      ...prev,
+      employeeId,
+      // Prefill from the People record so the login matches the person.
+      name: prev.name.trim() ? prev.name : person?.name ?? "",
+      email: prev.email.trim() ? prev.email : person?.email ?? "",
+    }));
+  };
   const save = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!f.name.trim() || !f.email.trim()) return setErr("Name and email are required");
@@ -1947,7 +2012,12 @@ function UserFormModal({ open, onClose, roles, initial, onSaved }: any) {
     setBusy(true);
     setErr(null);
     try {
-      const body: any = { name: f.name.trim(), email: f.email.trim(), roleId: f.roleId };
+      const body: any = {
+        name: f.name.trim(),
+        email: f.email.trim(),
+        roleId: f.roleId,
+        employeeId: f.employeeId || null,
+      };
       if (editing) {
         if (f.password) body.password = f.password;
         body.isActive = f.isActive;
@@ -1969,9 +2039,28 @@ function UserFormModal({ open, onClose, roles, initial, onSaved }: any) {
   return (
     <Modal open={open} onClose={onClose} title={editing ? "Edit user" : "Add user"}>
       <form onSubmit={save} className="flex flex-col gap-4">
+        <Field
+          label="Person (People directory)"
+          hint="Links this login to an employee record — attendance, payroll, tasks and team views all use it."
+        >
+          <Select value={f.employeeId} onChange={(e) => pickEmployee(e.target.value)}>
+            <option value="">— Not linked —</option>
+            {selectable.map((e: any) => (
+              <option key={e.id} value={e.id}>
+                {e.name}
+                {e.roleTitle ? ` · ${e.roleTitle}` : ""}
+              </option>
+            ))}
+          </Select>
+          {(employees ?? []).length === 0 && (
+            <p className="mt-1.5 text-micro text-amber-400">
+              No people yet — add the person in <Link href="/people/directory" className="underline">People → Directory</Link> first, then pick them here.
+            </p>
+          )}
+        </Field>
         <Field label="Full name"><Input value={f.name} onChange={(e) => setF({ ...f, name: e.target.value })} autoFocus /></Field>
         <Field label="Email"><Input type="email" value={f.email} onChange={(e) => setF({ ...f, email: e.target.value })} placeholder="user@company.com" /></Field>
-        <Field label="Role">
+        <Field label="Role" hint="Only an Owner can hand out the Owner role">
           <Select value={f.roleId} onChange={(e) => setF({ ...f, roleId: e.target.value })}>
             {(roles ?? []).map((r: any) => <option key={r.id} value={r.id}>{r.name}</option>)}
           </Select>
@@ -2073,6 +2162,24 @@ function UsersTab({ users, loading, error, roles, onRefresh, notify }: any) {
   const [resetUser, setResetUser] = useState<any | null>(null);
   const [deleteUser, setDeleteUser] = useState<any | null>(null);
   const [deleting, setDeleting] = useState(false);
+  // People directory, so a login can be attached to an employee record.
+  const [employees, setEmployees] = useState<any[]>([]);
+  const [employeeTick, setEmployeeTick] = useState(0);
+  useEffect(() => {
+    apiFetch<any[]>("/people/employees")
+      .then((list) => setEmployees(Array.isArray(list) ? list : []))
+      .catch(() => setEmployees([]));
+  }, [users, employeeTick]);
+  // Re-read the directory whenever a form opens: a person added in People
+  // after this tab loaded must show up in the picker without a page reload.
+  const openCreate = () => {
+    setEmployeeTick((t) => t + 1);
+    setCreateOpen(true);
+  };
+  const openEdit = (u: any) => {
+    setEmployeeTick((t) => t + 1);
+    setEditUser(u);
+  };
   const filtered = (users ?? []).filter((u: any) => {
     const needle = q.trim().toLowerCase();
     const matchesQ = !needle || u.name.toLowerCase().includes(needle) || u.email.toLowerCase().includes(needle);
@@ -2135,7 +2242,7 @@ function UsersTab({ users, loading, error, roles, onRefresh, notify }: any) {
             <option value="inactive">Inactive</option>
           </Select>
         </div>
-        <Btn variant="primary" onClick={() => setCreateOpen(true)}><UserPlus className="size-3.5" /> Add User</Btn>
+        <Btn variant="primary" onClick={openCreate}><UserPlus className="size-3.5" /> Add User</Btn>
       </div>
       {loading ? (
         <div className="flex flex-col gap-2">
@@ -2176,12 +2283,20 @@ function UsersTab({ users, loading, error, roles, onRefresh, notify }: any) {
                         <div className="min-w-0">
                           <p className="truncate font-medium">{u.name}</p>
                           <p className="truncate text-micro text-muted-foreground">{u.email}</p>
-                          {u.employee?.roleTitle && <p className="truncate text-micro text-muted-foreground">{u.employee.roleTitle}</p>}
+                          {u.employee ? (
+                            <p className="truncate text-micro text-muted-foreground">
+                              <UserCheck className="mr-1 inline size-3 align-[-1px] text-emerald-400" />
+                              {u.employee.name}
+                              {u.employee.roleTitle ? ` · ${u.employee.roleTitle}` : ""}
+                            </p>
+                          ) : (
+                            <p className="truncate text-micro text-amber-400/80">Not linked to People</p>
+                          )}
                         </div>
                       </div>
                     </Td>
                     <Td>
-                      <Select value={u.roleId ?? ""} onChange={(e) => changeRole(u, e.target.value)} className="!w-32 !py-1 !text-meta">
+                      <Select value={u.roleId ?? u.role?.id ?? ""} onChange={(e) => changeRole(u, e.target.value)} className="!w-32 !py-1 !text-meta">
                         {(roles ?? []).map((r: any) => <option key={r.id} value={r.id}>{r.name}</option>)}
                       </Select>
                     </Td>
@@ -2201,7 +2316,7 @@ function UsersTab({ users, loading, error, roles, onRefresh, notify }: any) {
                     <Td className="text-meta text-muted-foreground">{formatDate(u.createdAt ?? null)}</Td>
                     <Td>
                       <div className="flex items-center justify-end gap-1">
-                        <Btn variant="ghost" onClick={() => setEditUser(u)} title="Edit user"><Pencil className="size-3.5" /></Btn>
+                        <Btn variant="ghost" onClick={() => openEdit(u)} title="Edit user"><Pencil className="size-3.5" /></Btn>
                         <Btn variant="ghost" onClick={() => setResetUser(u)} title="Reset password"><KeyRound className="size-3.5" /></Btn>
                         <Btn variant="ghost" onClick={() => toggleActive(u)} title={u.isActive ? "Deactivate" : "Activate"}><Power className="size-3.5" /></Btn>
                         <Btn variant="ghost" className="text-rose-400 hover:bg-rose-500/10 hover:text-rose-400" onClick={() => setDeleteUser(u)} title="Delete user"><Trash2 className="size-3.5" /></Btn>
@@ -2214,8 +2329,8 @@ function UsersTab({ users, loading, error, roles, onRefresh, notify }: any) {
           </TableShell>
         </FadeIn>
       )}
-      <UserFormModal open={createOpen} onClose={() => setCreateOpen(false)} roles={roles} onSaved={() => { setCreateOpen(false); notify("User created"); onRefresh(); }} />
-      <UserFormModal open={!!editUser} onClose={() => setEditUser(null)} roles={roles} initial={editUser} onSaved={() => { setEditUser(null); notify("User updated"); onRefresh(); }} />
+      <UserFormModal open={createOpen} onClose={() => setCreateOpen(false)} roles={roles} employees={employees} users={users} onSaved={() => { setCreateOpen(false); notify("User created"); onRefresh(); }} />
+      <UserFormModal open={!!editUser} onClose={() => setEditUser(null)} roles={roles} employees={employees} users={users} initial={editUser} onSaved={() => { setEditUser(null); notify("User updated"); onRefresh(); }} />
       <ResetPasswordModal user={resetUser} onClose={() => setResetUser(null)} onDone={() => notify("Password reset")} />
       <Modal open={!!deleteUser} onClose={() => setDeleteUser(null)} title="Delete user?">
         <p className="text-body leading-relaxed text-muted-foreground">

@@ -53,6 +53,16 @@ export class CreatePortalUserDto {
   @MinLength(8)
   @MaxLength(128)
   password!: string;
+
+  /**
+   * Portal login identity is the contact's email. When the contact was created
+   * without one, staff can supply it here instead of bouncing to Accounts —
+   * without it there is nothing to sign in with.
+   */
+  @IsOptional()
+  @IsString()
+  @MaxLength(320)
+  email?: string;
 }
 
 export class ResetPortalPasswordDto {

@@ -162,7 +162,7 @@ export class PortalService {
     });
   }
 
-  async createPortalUser(clientContactId: string, password: string) {
+  async createPortalUser(clientContactId: string, password: string, email?: string) {
     if (!password || password.length < 8) {
       throw new BadRequestException("Password must be at least 8 characters");
     }
@@ -171,8 +171,27 @@ export class PortalService {
       include: { portalUser: true },
     });
     if (!contact) throw new NotFoundException("Client contact not found");
-    if (!contact.email) {
-      throw new BadRequestException("Add an email address to this contact before creating portal access");
+    // The portal signs in with the contact's email, so a contact without one
+    // used to dead-end here. Accept it from the same request and save it.
+    let contactEmail = contact.email?.trim() || "";
+    const supplied = String(email ?? "").trim();
+    if (!contactEmail && supplied) {
+      if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(supplied)) {
+        throw new BadRequestException("Enter a valid email address");
+      }
+      const clash = await this.prisma.clientContact.findFirst({
+        where: { email: { equals: supplied, mode: "insensitive" }, id: { not: contact.id } },
+        select: { id: true },
+      });
+      // Portal login is email-keyed, so two contacts sharing one would be ambiguous.
+      if (clash) throw new ConflictException("Another client contact already uses that email");
+      await this.prisma.clientContact.update({ where: { id: contact.id }, data: { email: supplied } });
+      contactEmail = supplied;
+    }
+    if (!contactEmail) {
+      throw new BadRequestException(
+        "Add an email address to this contact before creating portal access — it is the portal login."
+      );
     }
     if (contact.portalUser) throw new ConflictException("Portal user already exists for this contact");
     const portalUser = await this.prisma.$transaction(async (tx) => {

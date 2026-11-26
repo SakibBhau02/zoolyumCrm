@@ -64,7 +64,7 @@ export default function PortalLoginPage() {
         <CardShell className="glass rounded-3xl p-8 shadow-2xl shadow-primary/10">
           <div className="mb-8 flex flex-col items-center text-center">
             <BrandLogo height={44} />
-            <h1 className="mt-4 font-heading text-2xl font-bold">
+            <h1 className="mt-4 font-heading text-page font-bold">
               <span
                 className="bg-clip-text text-transparent"
                 style={{
@@ -74,7 +74,7 @@ export default function PortalLoginPage() {
                 Client Portal
               </span>
             </h1>
-            <p className="mt-1 text-[12.5px] text-muted-foreground">
+            <p className="mt-1 text-body text-muted-foreground">
               Your projects, invoices and updates — one place.
             </p>
           </div>
@@ -101,7 +101,7 @@ export default function PortalLoginPage() {
                   type={showPw ? "text" : "password"}
                   value={password}
                   onChange={(e) => setPassword(e.target.value)}
-                  placeholder="••••••••"
+                  placeholder="Enter your password"
                   required
                   className="py-2.5 pl-9 pr-10"
                 />
@@ -118,7 +118,7 @@ export default function PortalLoginPage() {
             </Field>
 
             {error && (
-              <p className="rounded-xl border border-rose-500/30 bg-rose-500/10 px-3 py-2 text-[12px] text-rose-600 dark:text-rose-300">
+              <p className="rounded-xl border border-rose-500/30 bg-rose-500/10 px-3 py-2 text-meta text-rose-600 dark:text-rose-300">
                 {error}
               </p>
             )}
@@ -136,7 +136,7 @@ export default function PortalLoginPage() {
             </Btn>
           </form>
 
-          <p className="mt-4 text-center text-[11.5px] text-muted-foreground">
+          <p className="mt-4 text-center text-meta text-muted-foreground">
             Forgot your password?{" "}
             <a
               href={`mailto:${branding?.email ?? "support@zoolyum.com"}?subject=Portal%20password%20reset`}
@@ -149,7 +149,7 @@ export default function PortalLoginPage() {
 
           <Link
             href="/"
-            className="mt-6 flex items-center justify-center gap-1.5 text-[11.5px] text-muted-foreground transition-colors hover:text-foreground"
+            className="mt-6 flex items-center justify-center gap-1.5 text-meta text-muted-foreground transition-colors hover:text-foreground"
           >
             <ArrowLeft className="size-3.5" />
             Back to <span className="font-semibold">Zoolyum OS</span>

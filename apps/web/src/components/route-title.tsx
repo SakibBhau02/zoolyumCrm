@@ -24,11 +24,12 @@ const ROUTES: Array<[RegExp, string]> = [
   [/^\/capital/, "Capital"],
   [/^\/insight/, "Insight"],
   [/^\/calendar/, "Calendar"],
-  [/^\/portal/, "Portal"],
+  [/^\/portal-client/, "Client portal"],
+  [/^\/portal-login$/, "Sign in"],
+  [/^\/portal$/, "Portal"],
   [/^\/control/, "Control"],
   [/^\/notifications/, "Notifications"],
   [/^\/login$/, "Sign in"],
-  [/^\/portal-login$/, "Client portal"],
   [/^\/share\//, "Shared plan"],
 ];
 

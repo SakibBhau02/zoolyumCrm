@@ -33,6 +33,11 @@ export class TelegramPollingService implements OnModuleInit, OnModuleDestroy {
     this.abort?.abort();
   }
 
+  /** Current loop state for the Control panel. */
+  status() {
+    return { running: this.running, offset: this.offset };
+  }
+
   /** Start/stop the loop to match current config — called after config saves. */
   async sync() {
     const cfg = await this.config.getConfig(true).catch(() => null);
@@ -60,10 +65,10 @@ export class TelegramPollingService implements OnModuleInit, OnModuleDestroy {
         this.abort = new AbortController();
         const cfg = await this.config.getConfig();
         if (!cfg.botToken) break;
-        const res = await fetch(`https://api.telegram.org/bot${cfg.botToken}/getUpdates`, {
+        const res = await fetch(`${this.config.apiOrigin()}/bot${cfg.botToken}/getUpdates`, {
           method: "POST",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ offset: this.offset, timeout: 25, allowed_updates: ["message", "callback_query"] }),
+          body: JSON.stringify({ offset: this.offset, timeout: 25, allowed_updates: ["message", "callback_query", "my_chat_member"] }),
           signal: AbortSignal.any?.([this.abort.signal, AbortSignal.timeout(35000)]) ?? this.abort.signal,
         });
         const data: any = await res.json().catch(() => null);

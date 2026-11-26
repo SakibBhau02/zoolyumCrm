@@ -29,7 +29,6 @@ import {
   RefreshCw,
   Search,
   Send,
-  Sparkles,
   Target,
   TrendingUp,
   Wallet,
@@ -60,7 +59,9 @@ import { AdsTrendChart } from "@/components/portal-charts";
 import { monthGrid, monthLabel, shiftMonth } from "@/lib/calendar-date";
 import { Btn, TableShell, Td, Th, THead, Tr } from "@/components/table";
 import { Avatar, CardShell, cn, EmptyState, PageHeader, SkeletonBlock, StatCard, StatusBadge } from "@/components/shared";
-import { Field, Input, Modal } from "@/components/ui";
+import { Field, Input, Modal, Textarea } from "@/components/ui";
+import { BrandLogo } from "@/components/brand-logo";
+import { useBranding } from "@/lib/branding-context";
 
 type Tab = "dashboard" | "work" | "performance" | "projects" | "files" | "updates" | "calendar" | "invoices" | "messages";
 type Me = {
@@ -293,6 +294,10 @@ type Invoice = {
   templateStyle: string;
   terms: string | null;
   notes: string | null;
+  /** Signer frozen on this invoice when it was issued. */
+  signatureImageUrl?: string | null;
+  signerName?: string | null;
+  signerTitle?: string | null;
   project: { id: string; name: string } | null;
   client: { companyName: string; contacts: { name: string; email: string | null; phone: string | null; roleTitle: string | null }[] };
   lines: InvoiceLine[];
@@ -393,7 +398,7 @@ function BillingBadge({ billingType }: { billingType: string }) {
   return (
     <span
       className={cn(
-        "inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[10px] font-bold tracking-wide",
+        "inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-micro font-bold tracking-wide",
         recurring
           ? "bg-sky-500/10 text-sky-600 ring-1 ring-sky-500/20 dark:text-sky-300"
           : "bg-primary/10 text-primary ring-1 ring-primary/20 dark:text-primary"
@@ -410,10 +415,10 @@ function BillingProjectCard({ row }: { row: ProjectBilling }) {
   const base = recurring ? row.monthlyRate : row.contractValue || row.totalInvoiced;
   const paidPct = base > 0 ? Math.min(100, Math.round((row.totalPaid / base) * 100)) : 0;
   return (
-    <CardShell className="flex flex-col gap-2.5">
+    <CardShell className="flex w-full min-w-0 flex-col gap-2.5 overflow-hidden">
       <div className="flex items-start justify-between gap-2">
         <div className="min-w-0">
-          <p className="truncate text-[13px] font-semibold">{row.projectName}</p>
+          <p className="truncate text-body-lg font-semibold" title={row.projectName}>{row.projectName}</p>
           <div className="mt-1"><BillingBadge billingType={row.billingType} /></div>
         </div>
         <StatusBadge status={row.status} />
@@ -422,28 +427,28 @@ function BillingProjectCard({ row }: { row: ProjectBilling }) {
         <>
           <div className="grid grid-cols-2 gap-2">
             <div className="rounded-xl bg-muted/40 px-2.5 py-2">
-              <p className="text-[9px] font-bold uppercase tracking-wider text-muted-foreground">Monthly fee</p>
-              <p className="mt-0.5 text-[13px] font-heading font-bold tabular-nums">{formatBDT(row.monthlyRate)}</p>
+              <p className="text-micro font-bold uppercase tracking-wider text-muted-foreground">Monthly fee</p>
+              <p className="mt-0.5 text-body-lg font-heading font-bold tabular-nums">{formatBDT(row.monthlyRate)}</p>
             </div>
             <div className="rounded-xl bg-primary/5 px-2.5 py-2">
-              <p className="text-[9px] font-bold uppercase tracking-wider text-primary">Due this month</p>
-              <p className="mt-0.5 text-[13px] font-heading font-bold tabular-nums text-primary">{formatBDT(row.monthlyDue)}</p>
+              <p className="text-micro font-bold uppercase tracking-wider text-primary">Due this month</p>
+              <p className="mt-0.5 text-body-lg font-heading font-bold tabular-nums text-primary">{formatBDT(row.monthlyDue)}</p>
             </div>
           </div>
-          <p className="text-[10.5px] text-muted-foreground">
+          <p className="text-micro text-muted-foreground">
             {row.nextBillingDate ? `Next billing ${formatDate(row.nextBillingDate)}` : "Monthly retainer"}
           </p>
         </>
       ) : (
         <>
-          <div className="flex items-center justify-between text-[11px] text-muted-foreground">
+          <div className="flex items-center justify-between text-meta text-muted-foreground">
             <span>Paid</span>
             <span className="font-semibold text-foreground">{formatBDT(row.totalPaid)} / {formatBDT(base)}</span>
           </div>
           <div className="h-1.5 overflow-hidden rounded-full bg-muted">
             <div className="h-full rounded-full bg-emerald-500" style={{ width: `${paidPct}%` }} />
           </div>
-          <div className="flex items-center justify-between text-[11px]">
+          <div className="flex items-center justify-between text-meta">
             <span className="text-muted-foreground">Balance due</span>
             <span className={cn("font-bold tabular-nums", row.outstanding > 0 ? "text-amber-600 dark:text-amber-400" : "text-emerald-600 dark:text-emerald-400")}>
               {formatBDT(row.outstanding)}
@@ -470,12 +475,12 @@ function MiniMetric({ label, value, delta, invert }: { label: string; value: str
   const good = delta == null ? null : invert ? delta < 0 : delta > 0;
   return (
     <div className="rounded-xl border border-border/60 bg-card px-3.5 py-3">
-      <p className="text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">{label}</p>
-      <p className="mt-1 font-heading text-[15px] font-bold tabular-nums">{value}</p>
+      <p className="text-meta font-semibold uppercase tracking-wider text-muted-foreground">{label}</p>
+      <p className="mt-1 font-heading text-section font-bold tabular-nums">{value}</p>
       {delta !== undefined && (
         <p
           className={cn(
-            "mt-0.5 text-[10.5px] font-semibold tabular-nums",
+            "mt-0.5 text-micro font-semibold tabular-nums",
             good == null ? "text-muted-foreground" : good ? "text-emerald-600 dark:text-emerald-400" : "text-rose-600 dark:text-rose-400"
           )}
         >
@@ -507,7 +512,7 @@ export default function PortalClientPage() {
   return (
     <Suspense
       fallback={
-        <div className="flex min-h-screen items-center justify-center text-sm text-muted-foreground">
+        <div className="flex min-h-screen items-center justify-center text-body text-muted-foreground">
           Loading portal…
         </div>
       }
@@ -627,6 +632,34 @@ function PortalClientWorkspace() {
 
   const [replyText, setReplyText] = useState("");
   const [sending, setSending] = useState(false);
+
+  const { branding } = useBranding();
+  const [messageUnread, setMessageUnread] = useState(0);
+  const [billingBranding, setBillingBranding] = useState<any>(null);
+  const [toast, setToast] = useState<string | null>(null);
+  const activeTabRef = useRef<HTMLButtonElement | null>(null);
+  useEffect(() => {
+    activeTabRef.current?.scrollIntoView({ inline: "center", block: "nearest" });
+  }, [tab]);
+  const toastTimer = useRef<number | null>(null);
+  const notify = useCallback((message: string) => {
+    setToast(message);
+    if (toastTimer.current) window.clearTimeout(toastTimer.current);
+    toastTimer.current = window.setTimeout(() => setToast(null), 3200);
+  }, []);
+  useEffect(() => () => {
+    if (toastTimer.current) window.clearTimeout(toastTimer.current);
+  }, []);
+
+  /** Keep the section in the URL so refresh/back/share lands on the same tab. */
+  const goTab = useCallback((value: Tab) => {
+    setTab(value);
+    if (typeof window === "undefined") return;
+    const url = new URL(window.location.href);
+    if (value === "dashboard") url.searchParams.delete("tab");
+    else url.searchParams.set("tab", value);
+    window.history.replaceState(null, "", `${url.pathname}${url.search}${url.hash}`);
+  }, []);
 
   const loadDashboard = useCallback(async () => {
     setDashLoading(true);
@@ -768,11 +801,15 @@ function PortalClientWorkspace() {
     setInvoicesLoading(true);
     setInvoicesError(null);
     try {
-      const data = await pfetch("/portal-client/invoices");
+      const [data, brand] = await Promise.all([
+        pfetch("/portal-client/invoices"),
+        pfetch("/portal-client/branding").catch(() => null),
+      ]);
       setInvoices(data.invoices);
       setInvoiceSummary(data.summary);
       setInvoiceByProject(data.byProject ?? []);
       setDollarPurchases(data.dollarPurchases ?? null);
+      if (brand) setBillingBranding(brand);
     } catch (err: any) {
       setInvoicesError(err?.message ?? "Failed to load invoices");
     } finally {
@@ -830,6 +867,7 @@ function PortalClientWorkspace() {
     try {
       const list: Thread[] = await pfetch("/portal-client/threads");
       setThreads(list);
+      setMessageUnread(list.filter((t) => t.unread).length);
       return list;
     } catch {
       setThreads([]);
@@ -837,8 +875,7 @@ function PortalClientWorkspace() {
     }
   }, []);
 
-  /** Cheap poll for the unread badge on the Messages tab. */
-  /** Cheap poll for the unread badge on the Messages tab. */
+  /** Bell counter only — messages have their own unread count above. */
   const loadUnread = useCallback(async () => {
     try {
       const res = await pfetch("/portal-client/notifications?limit=1");
@@ -877,10 +914,15 @@ function PortalClientWorkspace() {
     try {
       const url = new URL(n.link, window.location.origin);
       const thread = url.searchParams.get("thread");
+      const tabParam = url.searchParams.get("tab");
       if (thread) {
         setActiveThread(thread);
         setMessages(null);
-        setTab("messages");
+        goTab("messages");
+      } else if (tabParam && TABS.some((x) => x.value === tabParam)) {
+        goTab(tabParam as Tab);
+      } else if (url.origin === window.location.origin && url.pathname.startsWith("/portal-client")) {
+        window.location.assign(url.toString());
       }
     } catch {
       /* ignore malformed links */
@@ -959,7 +1001,10 @@ function PortalClientWorkspace() {
     loadUnread();
     loadTelegram();
     pfetch("/portal-client/me")
-      .then((m: Me) => setMe(m))
+      .then((m: Me) => {
+        setMe(m);
+        if (!m.modules || m.modules.includes("MESSAGES")) void loadThreads();
+      })
       .catch((err: any) => {
         // A network blip or 5xx must not sign the client out — only 401/403.
         if (err?.status === 401 || err?.status === 403) {
@@ -967,14 +1012,17 @@ function PortalClientWorkspace() {
           router.replace("/portal-login");
         }
       });
-  }, [router, loadDashboard, loadActivity, loadUnread, loadTelegram]);
+  }, [router, loadDashboard, loadActivity, loadUnread, loadTelegram, loadThreads]);
 
-  // Refresh the unread badge periodically while the portal is open.
+  // Refresh the notification + message counters while the portal is open.
   useEffect(() => {
     if (!ready) return;
-    const id = setInterval(() => loadUnread(), 60000);
+    const id = setInterval(() => {
+      loadUnread();
+      if (!me?.modules || me.modules.includes("MESSAGES")) loadThreads();
+    }, 60000);
     return () => clearInterval(id);
-  }, [ready, loadUnread]);
+  }, [ready, loadUnread, loadThreads, me]);
 
   // While the Messages tab is open, pull new replies in the background.
   useEffect(() => {
@@ -1037,6 +1085,7 @@ function PortalClientWorkspace() {
       });
       if (res?.portalToken) setPortalToken(res.portalToken);
       setPwDone(true);
+      notify("Password updated");
       setPwCurrent("");
       setPwNew("");
       setPwConfirm("");
@@ -1057,7 +1106,7 @@ function PortalClientWorkspace() {
     return TABS.filter((t) => {
       if (t.value === "dashboard") return true;
       if (t.value === "work" || t.value === "projects" || t.value === "updates") return allowed.has("WORK");
-      if (t.value === "performance") return allowed.has("PERFORMANCE");
+      if (t.value === "performance") return allowed.has("PERFORMANCE") && me?.canSeeAdSpend !== false;
       if (t.value === "files") return allowed.has("FILES");
       if (t.value === "invoices") return allowed.has("BILLING");
       if (t.value === "messages") return allowed.has("MESSAGES");
@@ -1109,6 +1158,7 @@ function PortalClientWorkspace() {
       setApprovalFile(null);
       setRevisionNotes("");
       setDecision("APPROVED");
+      notify(decision === "APPROVED" ? "Deliverable approved" : "Revision requested");
       await loadProjects();
       // The approval status lives on the project detail too; refresh the open
       // sheet so the badge does not keep showing the old decision.
@@ -1169,6 +1219,10 @@ function PortalClientWorkspace() {
         templateStyle: openInvoice.templateStyle,
         terms: openInvoice.terms,
         notes: openInvoice.notes,
+        // Signer frozen on this invoice (see the Invoice columns).
+        signatureImageUrl: openInvoice.signatureImageUrl ?? null,
+        signerName: openInvoice.signerName ?? null,
+        signerTitle: openInvoice.signerTitle ?? null,
         client: openInvoice.client,
         project: openInvoice.project,
         lineItems: openInvoice.lines,
@@ -1191,7 +1245,16 @@ function PortalClientWorkspace() {
       let pdfBranding: any = undefined;
       try {
         const b = await pfetch("/portal-client/branding").catch(() => null);
-        if (b) pdfBranding = await resolveBrandingImages({ ...b });
+        if (b) {
+          // The invoice's stored signer wins over today's branding, so a
+          // receipt re-downloaded later still matches the original invoice.
+          pdfBranding = await resolveBrandingImages({
+            ...b,
+            ...(openInvoice.signatureImageUrl ? { signatureImageUrl: openInvoice.signatureImageUrl } : {}),
+            ...(openInvoice.signerName ? { authorizedSignerName: openInvoice.signerName } : {}),
+            ...(openInvoice.signerTitle ? { authorizedSignerTitle: openInvoice.signerTitle } : {}),
+          });
+        }
       } catch {
         pdfBranding = undefined;
       }
@@ -1209,6 +1272,9 @@ function PortalClientWorkspace() {
         shippingFee: openInvoice.shippingFee,
         templateStyle: openInvoice.templateStyle,
         notes: openInvoice.notes,
+        signatureImageUrl: openInvoice.signatureImageUrl ?? null,
+        signerName: openInvoice.signerName ?? null,
+        signerTitle: openInvoice.signerTitle ?? null,
         client: openInvoice.client,
         project: openInvoice.project,
         lineItems: openInvoice.lines,
@@ -1291,7 +1357,8 @@ function PortalClientWorkspace() {
     }
   };
 
-  const openInvoiceById = async (id: string) => {    try {
+  const openInvoiceById = async (id: string) => {
+    try {
       let full = invoices?.find((x) => x.id === id) ?? null;
       if (!full) {
         const data = await pfetch("/portal-client/invoices");
@@ -1301,10 +1368,14 @@ function PortalClientWorkspace() {
         setDollarPurchases(data.dollarPurchases ?? null);
         full = data.invoices.find((x: Invoice) => x.id === id) ?? null;
       }
+      if (!billingBranding) {
+        const brand = await pfetch("/portal-client/branding").catch(() => null);
+        if (brand) setBillingBranding(brand);
+      }
       if (full) setOpenInvoice(full);
-      else setTab("invoices");
+      else goTab("invoices");
     } catch {
-      setTab("invoices");
+      goTab("invoices");
     }
   };
 
@@ -1314,7 +1385,7 @@ function PortalClientWorkspace() {
       const detail = await pfetch(`/portal-client/projects/${id}`);
       setOpenProject(detail);
     } catch {
-      setTab("projects");
+      goTab("projects");
     }
   };
 
@@ -1340,7 +1411,7 @@ function PortalClientWorkspace() {
     kind: "dashboard" | "work" | "projects" | "files" | "updates" | "invoices" | "messages" | "performance";
   }) => (
     <CardShell className="text-center">
-      <p className="text-sm font-medium text-muted-foreground">{message}</p>
+      <p className="text-body font-medium text-muted-foreground">{message}</p>
       <Btn variant="outline" className="mt-4" onClick={() => retry(kind)}>
         Retry
       </Btn>
@@ -1348,7 +1419,14 @@ function PortalClientWorkspace() {
   );
 
   const ProgressBar = ({ progress }: { progress: number }) => (
-    <div className="h-1.5 overflow-hidden rounded-full bg-muted">
+    <div
+      role="progressbar"
+      aria-valuemin={0}
+      aria-valuemax={100}
+      aria-valuenow={Math.round(progress)}
+      aria-label="Project progress"
+      className="h-1.5 overflow-hidden rounded-full bg-muted"
+    >
       <div className="h-full rounded-full bg-brand-gradient transition-all" style={{ width: `${Math.min(100, progress)}%` }} />
     </div>
   );
@@ -1364,46 +1442,50 @@ function PortalClientWorkspace() {
   return (
     <div className="min-h-screen bg-background">
       <header className="sticky top-0 z-40 border-b border-border/60 bg-background/80 backdrop-blur">
-        <div className="mx-auto flex w-full max-w-6xl items-center justify-between gap-3 px-6 py-3.5">
+        <div className="mx-auto flex w-full max-w-6xl items-center justify-between gap-3 px-4 py-3 sm:px-6">
           <div className="flex min-w-0 items-center gap-2.5">
-            <div className="flex size-9 shrink-0 items-center justify-center rounded-xl bg-brand-gradient">
-              <Sparkles className="size-4 text-white" />
-            </div>
-            <div className="min-w-0">
-              <p className="truncate font-heading text-[13px] font-bold leading-tight">Zoolyum Client Portal</p>
-              <p className="truncate text-[11px] leading-tight text-muted-foreground">{me?.clientName ?? "Loading…"}</p>
+            <BrandLogo height={26} />
+            <div className="hidden min-w-0 sm:block">
+              <p className="truncate font-heading text-body-lg font-bold leading-tight">Client Portal</p>
+              <p className="truncate text-meta leading-tight text-muted-foreground">{me?.clientName ?? "Loading…"}</p>
             </div>
           </div>
           <div className="flex shrink-0 items-center gap-2">
-            {me && <Avatar name={me.name} size="size-8" />}
+            {me && (
+              <span className="hidden sm:inline-flex">
+                <Avatar name={me.name} size="size-8" />
+              </span>
+            )}
             <div className="relative" data-notif>
               <button
                 type="button"
                 onClick={openNotifications}
                 aria-label="Notifications"
+                aria-expanded={notifOpen}
+                aria-haspopup="dialog"
                 title="Notifications"
-                className="relative inline-flex size-9 items-center justify-center rounded-xl border border-border bg-card text-muted-foreground transition-colors hover:text-foreground"
+                className="relative inline-flex size-10 items-center justify-center rounded-xl border border-border bg-card text-muted-foreground transition-colors hover:text-foreground"
               >
                 <Bell className="size-4" />
                 {unread > 0 && (
-                  <span className="absolute -right-1 -top-1 inline-flex min-w-4 items-center justify-center rounded-full bg-rose-500 px-1 text-[9px] font-bold leading-4 text-white">
+                  <span className="absolute -right-1 -top-1 inline-flex min-w-4 items-center justify-center rounded-full bg-rose-500 px-1 text-micro font-bold leading-4 text-white">
                     {unread > 9 ? "9+" : unread}
                   </span>
                 )}
               </button>
               {notifOpen && (
-                <div className="absolute right-0 z-50 mt-2 w-[min(20rem,calc(100vw-2rem))] overflow-hidden rounded-2xl border border-border bg-card shadow-xl">
+                <div role="dialog" aria-label="Notifications" className="absolute right-0 z-50 mt-2 w-[min(20rem,calc(100vw-2rem))] overflow-hidden rounded-2xl border border-border bg-card shadow-xl">
                   <div className="flex items-center justify-between border-b border-border/60 px-3 py-2">
-                    <p className="text-[12px] font-semibold">Notifications</p>
-                    <button onClick={() => setNotifOpen(false)} className="text-[10.5px] text-muted-foreground hover:text-foreground">
+                    <p className="text-meta font-semibold">Notifications</p>
+                    <button onClick={() => setNotifOpen(false)} className="text-micro text-muted-foreground hover:text-foreground">
                       Close
                     </button>
                   </div>
                   <div className="max-h-80 overflow-y-auto">
                     {notifLoading ? (
-                      <p className="px-3 py-4 text-[11.5px] text-muted-foreground">Loading…</p>
+                      <p className="px-3 py-4 text-meta text-muted-foreground">Loading…</p>
                     ) : notifications.length === 0 ? (
-                      <p className="px-3 py-4 text-[11.5px] text-muted-foreground">No notifications yet.</p>
+                      <p className="px-3 py-4 text-meta text-muted-foreground">No notifications yet.</p>
                     ) : (
                       notifications.map((n) => (
                         <button
@@ -1411,9 +1493,9 @@ function PortalClientWorkspace() {
                           onClick={() => openNotification(n)}
                           className="block w-full border-b border-border/40 px-3 py-2.5 text-left transition-colors hover:bg-muted/50"
                         >
-                          <p className="text-[11.5px] font-semibold">{n.title}</p>
-                          <p className="mt-0.5 line-clamp-2 text-[11px] text-muted-foreground">{n.message}</p>
-                          <p className="mt-0.5 text-[10px] text-muted-foreground">{timeAgo(n.createdAt)}</p>
+                          <p className="text-meta font-semibold">{n.title}</p>
+                          <p className="mt-0.5 line-clamp-2 text-meta text-muted-foreground">{n.message}</p>
+                          <p className="mt-0.5 text-micro text-muted-foreground">{timeAgo(n.createdAt)}</p>
                         </button>
                       ))
                     )}
@@ -1426,50 +1508,55 @@ function PortalClientWorkspace() {
               onClick={() => { setPwOpen(true); setPwError(null); setPwDone(false); }}
               aria-label="Change password"
               title="Change password"
-              className="inline-flex size-9 items-center justify-center rounded-xl border border-border bg-card text-muted-foreground transition-colors hover:text-foreground"
+              className="inline-flex size-10 items-center justify-center rounded-xl border border-border bg-card text-muted-foreground transition-colors hover:text-foreground"
             >
               <Lock className="size-4" />
             </button>
-            <Btn variant="outline" onClick={signOut} className="px-3 py-1.5 text-[12px]">
+            <Btn variant="outline" onClick={signOut} aria-label="Sign out" className="px-2.5 py-2 text-meta sm:px-3">
               <LogOut className="size-4" />
-              Sign out
+              <span className="hidden sm:inline">Sign out</span>
             </Btn>
           </div>
         </div>
       </header>
 
-      <main className="mx-auto w-full max-w-6xl px-6 py-6">
-        <div className="mb-6 inline-flex flex-wrap gap-1 rounded-xl border border-border bg-card p-1" role="tablist" aria-label="Portal sections">
-          {visibleTabs.map((t) => (
-            <button
-              key={t.value}
-              role="tab"
-              aria-selected={tab === t.value}
-              onClick={() => setTab(t.value)}
-              className={cn(
-                "inline-flex min-h-11 items-center gap-1.5 rounded-lg px-3 py-2 text-[11.5px] font-semibold transition-all sm:min-h-9",
-                tab === t.value
-                  ? "bg-brand-gradient text-white"
-                  : "text-muted-foreground hover:text-foreground"
-              )}
-            >
-              {t.icon}
-              {t.label}
-              {t.value === "messages" && unread > 0 && (
-                <span className="ml-0.5 inline-flex min-w-4 items-center justify-center rounded-full bg-rose-500 px-1 text-[9.5px] font-bold leading-4 text-white">
-                  {unread > 9 ? "9+" : unread}
-                </span>
-              )}
-            </button>
-          ))}
-        </div>
+      <main className="mx-auto w-full max-w-6xl px-4 py-5 sm:px-6 sm:py-6">
+        <nav
+          aria-label="Portal sections"
+          className="sticky top-[65px] z-30 -mx-4 mb-5 border-b border-border/60 bg-background/90 px-4 py-2 backdrop-blur sm:-mx-6 sm:px-6"
+        >
+          <div className="scroll-x scroll-x-hint gap-0.5 rounded-xl border border-border bg-card p-1 lg:w-fit lg:gap-1 lg:[mask-image:none] lg:[-webkit-mask-image:none]">
+            {visibleTabs.map((t) => (
+              <button
+                key={t.value}
+                ref={tab === t.value ? activeTabRef : undefined}
+                aria-current={tab === t.value ? "page" : undefined}
+                onClick={() => goTab(t.value)}
+                className={cn(
+                  "inline-flex min-h-11 items-center gap-1 rounded-lg px-2 py-2 text-meta font-semibold transition-all sm:px-2.5 lg:gap-1.5 lg:px-3",
+                  tab === t.value
+                    ? "bg-brand-gradient text-white"
+                    : "text-muted-foreground hover:text-foreground"
+                )}
+              >
+                {t.icon}
+                {t.label}
+                {t.value === "messages" && messageUnread > 0 && (
+                  <span className="ml-0.5 inline-flex min-w-4 items-center justify-center rounded-full bg-rose-500 px-1 text-micro font-bold leading-4 text-white">
+                    {messageUnread > 9 ? "9+" : messageUnread}
+                  </span>
+                )}
+              </button>
+            ))}
+          </div>
+        </nav>
 
         {tab === "dashboard" && (
           <div>
             {dashLoading ? (
               <div>
                 <SkeletonBlock className="h-10 w-72" />
-                <div className="mt-6 grid gap-4 sm:grid-cols-2 lg:grid-cols-4">{DASH_STAT_SKEL}</div>
+                <div className="mt-6 grid grid-cols-2 gap-4 lg:grid-cols-4">{DASH_STAT_SKEL}</div>
                 <div className="mt-6 grid gap-4 sm:grid-cols-2 lg:grid-cols-3">{DASH_CARD_SKEL}</div>
               </div>
             ) : dashError ? (
@@ -1478,10 +1565,10 @@ function PortalClientWorkspace() {
               dash && (
                 <>
                   <div className="mb-6">
-                    <h1 className="font-heading text-2xl font-semibold tracking-tight">
+                    <h1 className="font-heading text-page font-semibold tracking-tight">
                       Hello, {me?.name.split(" ")[0] ?? "there"}
                     </h1>
-                    <p className="mt-1 text-[13px] text-muted-foreground">
+                    <p className="mt-1 text-body-lg text-muted-foreground">
                       Welcome to your Zoolyum portal — {dash.clientName}.
                     </p>
                   </div>
@@ -1490,24 +1577,25 @@ function PortalClientWorkspace() {
                     const b = dash.billingSummary;
                     const paidPct = b.totalInvoiced > 0 ? Math.min(100, Math.round((b.totalCollected / b.totalInvoiced) * 100)) : 0;
                     const recurring = (b.byProject ?? []).filter((p) => p.billingType === "RECURRING");
+                    const monthly = b.totalMonthlyDue ?? 0;
                     return (
                       <div className="mb-6 grid gap-4 lg:grid-cols-[1.7fr_1fr]">
                         <CardShell className="relative overflow-hidden">
                           <div className="absolute inset-x-0 top-0 h-1 bg-brand-gradient" />
                           <div className="flex flex-wrap items-start justify-between gap-3">
                             <div>
-                              <p className="text-[10.5px] font-bold uppercase tracking-wider text-muted-foreground">Billing overview</p>
-                              <p className="mt-1 font-heading text-[26px] font-bold leading-none tabular-nums">
+                              <p className="text-micro font-bold uppercase tracking-wider text-muted-foreground">Billing overview</p>
+                              <p className="mt-1 font-heading text-stat font-bold leading-none tabular-nums">
                                 {formatBDT(b.totalOutstanding)}
-                                <span className="ml-1.5 text-[12px] font-medium text-muted-foreground">pending</span>
+                                <span className="ml-1.5 text-meta font-medium text-muted-foreground">pending</span>
                               </p>
-                              <p className="mt-1 text-[11.5px] text-muted-foreground">
+                              <p className="mt-1 text-meta text-muted-foreground">
                                 {formatBDT(b.totalCollected)} paid of {formatBDT(b.totalInvoiced)} invoiced
                               </p>
                             </div>
                             <button
-                              onClick={() => setTab("invoices")}
-                              className="inline-flex items-center gap-1 rounded-xl border border-border bg-card px-3 py-2 text-[11.5px] font-semibold text-foreground transition-colors hover:border-primary/40 hover:bg-primary/5"
+                              onClick={() => goTab("invoices")}
+                              className="inline-flex items-center gap-1 rounded-xl border border-border bg-card px-3 py-2 text-meta font-semibold text-foreground transition-colors hover:border-primary/40 hover:bg-primary/5"
                             >
                               Invoices <ArrowRightCircle className="size-3.5" />
                             </button>
@@ -1517,16 +1605,16 @@ function PortalClientWorkspace() {
                           </div>
                           <div className="mt-4 grid grid-cols-3 gap-2">
                             <div className="rounded-xl border border-border/60 px-3 py-2">
-                              <p className="text-[9.5px] font-bold uppercase tracking-wider text-muted-foreground">Paid</p>
-                              <p className="mt-0.5 text-[14px] font-heading font-bold tabular-nums text-emerald-600 dark:text-emerald-400">{formatBDT(b.totalCollected)}</p>
+                              <p className="text-micro font-bold uppercase tracking-wider text-muted-foreground">Paid</p>
+                              <p className="mt-0.5 text-body-lg font-heading font-bold tabular-nums text-emerald-600 dark:text-emerald-400">{formatBDT(b.totalCollected)}</p>
                             </div>
                             <div className="rounded-xl border border-border/60 px-3 py-2">
-                              <p className="text-[9.5px] font-bold uppercase tracking-wider text-muted-foreground">Pending</p>
-                              <p className="mt-0.5 text-[14px] font-heading font-bold tabular-nums text-amber-600 dark:text-amber-400">{formatBDT(b.totalOutstanding)}</p>
+                              <p className="text-micro font-bold uppercase tracking-wider text-muted-foreground">Pending</p>
+                              <p className="mt-0.5 text-body-lg font-heading font-bold tabular-nums text-amber-600 dark:text-amber-400">{formatBDT(b.totalOutstanding)}</p>
                             </div>
                             <div className="rounded-xl border border-border/60 px-3 py-2">
-                              <p className="text-[9.5px] font-bold uppercase tracking-wider text-muted-foreground">Overdue</p>
-                              <p className={cn("mt-0.5 text-[14px] font-heading font-bold tabular-nums", (b.overdueAmount ?? 0) > 0 ? "text-rose-600 dark:text-rose-400" : "text-muted-foreground")}>
+                              <p className="text-micro font-bold uppercase tracking-wider text-muted-foreground">Overdue</p>
+                              <p className={cn("mt-0.5 text-body-lg font-heading font-bold tabular-nums", (b.overdueAmount ?? 0) > 0 ? "text-rose-600 dark:text-rose-400" : "text-muted-foreground")}>
                                 {formatBDT(b.overdueAmount ?? 0)}
                               </p>
                             </div>
@@ -1535,33 +1623,35 @@ function PortalClientWorkspace() {
 
                         <CardShell className="flex flex-col justify-between">
                           <div>
-                            <p className="text-[10.5px] font-bold uppercase tracking-wider text-muted-foreground">Due this month</p>
-                            <p className="mt-1 font-heading text-[26px] font-bold leading-none tabular-nums text-primary">
-                              {formatBDT(b.totalMonthlyDue ?? 0)}
+                            <p className="text-micro font-bold uppercase tracking-wider text-muted-foreground">Due this month</p>
+                            <p className={cn("mt-1 font-heading text-stat font-bold leading-none tabular-nums", monthly > 0 ? "text-primary" : "text-muted-foreground")}>
+                              {monthly > 0 ? formatBDT(monthly) : "—"}
                             </p>
-                            <p className="mt-1 text-[11.5px] leading-relaxed text-muted-foreground">
+                            <p className="mt-1 text-meta leading-relaxed text-muted-foreground">
                               {recurring.length > 0
                                 ? `${recurring.length} monthly project${recurring.length > 1 ? "s" : ""}. Only the amount due this month is shown.`
-                                : "No monthly projects — one-time billing is shown in full."}
+                                : (b.totalOutstanding ?? 0) > 0
+                                  ? `No monthly fee due. ${formatBDT(b.totalOutstanding)} in one-time billing is still outstanding.`
+                                  : "No amount due right now."}
                             </p>
                           </div>
                           <div className="mt-3 flex flex-wrap gap-1.5">
                             {(b.byProject ?? []).slice(0, 3).map((p) => (
-                              <span key={p.projectId} className="inline-flex items-center gap-1 rounded-full bg-muted px-2 py-0.5 text-[10px] font-medium text-muted-foreground">
+                              <span key={p.projectId} className="inline-flex items-center gap-1 rounded-full bg-muted px-2 py-0.5 text-micro font-medium text-muted-foreground">
                                 {p.projectName}
                               </span>
                             ))}
                           </div>
                           {(dash.dollarPurchases?.count ?? 0) > 0 && (
                             <button
-                              onClick={() => setTab("invoices")}
+                              onClick={() => goTab("invoices")}
                               className="mt-3 flex w-full items-center justify-between gap-2 rounded-xl border border-border/60 px-2.5 py-2 text-left transition-colors hover:border-primary/40 hover:bg-primary/5"
                               title="View your USD purchases"
                             >
-                              <span className="flex items-center gap-1.5 text-[10.5px] font-bold uppercase tracking-wider text-muted-foreground">
+                              <span className="flex items-center gap-1.5 text-micro font-bold uppercase tracking-wider text-muted-foreground">
                                 <CircleDollarSign className="size-3.5 text-primary" /> USD bought
                               </span>
-                              <span className="text-[11.5px] font-bold tabular-nums">
+                              <span className="text-meta font-bold tabular-nums">
                                 ${formatNumber(dash.dollarPurchases!.totalUsd)}
                                 <span className="ml-1 font-medium text-muted-foreground">{formatBDT(dash.dollarPurchases!.totalBdt)}</span>
                               </span>
@@ -1573,27 +1663,20 @@ function PortalClientWorkspace() {
                   })()}
 
                   {dash.permissions?.billing !== false && (dash.billingSummary.byProject?.length ?? 0) > 0 && (
-                    <div className="mb-6">
-                      <div className="mb-3 flex flex-wrap items-end justify-between gap-2">
-                        <div>
-                          <p className="font-heading text-[15px] font-semibold">Billing by project</p>
-                          <p className="text-[11.5px] text-muted-foreground">
-                            One-time projects show full billing · monthly projects show this month&apos;s due.
-                          </p>
-                        </div>
-                        <button onClick={() => setTab("invoices")} className="text-[11.5px] font-semibold text-primary hover:underline">
-                          View invoices →
-                        </button>
+                    <div className="mb-6 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-border/60 bg-card px-4 py-3">
+                      <div>
+                        <p className="text-body-lg font-semibold">Billing by project</p>
+                        <p className="text-meta text-muted-foreground">
+                          {dash.billingSummary.byProject!.length} project{dash.billingSummary.byProject!.length === 1 ? "" : "s"} · full breakdown on the Invoices tab.
+                        </p>
                       </div>
-                      <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
-                        {(dash.billingSummary.byProject ?? []).map((row) => (
-                          <BillingProjectCard key={row.projectId} row={row} />
-                        ))}
-                      </div>
+                      <button onClick={() => goTab("invoices")} className="text-meta font-semibold text-primary hover:underline">
+                        View invoices →
+                      </button>
                     </div>
                   )}
 
-                  <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
+                  <div className="grid grid-cols-2 gap-4 lg:grid-cols-4">
                     {dash.permissions?.work !== false && (
                       <StatCard label="Active Projects" value={dash.activeProjectCount} icon={<FolderOpen className="size-5" />} index={0} />
                     )}
@@ -1606,10 +1689,10 @@ function PortalClientWorkspace() {
                     {dash.permissions?.work !== false && (
                       <StatCard
                         label="Next Milestone"
-                        value={dash.nextMilestone ? formatDate(dash.nextMilestone.dueDate) : "—"}
+                        value={dash.nextMilestone ? formatDate(dash.nextMilestone.dueDate).replace(/\s+\d{4}$/, "") : "—"}
                         sub={
                           dash.nextMilestone
-                            ? `${new Date(dash.nextMilestone.dueDate) < new Date() ? "Overdue · " : ""}${dash.nextMilestone.name} · ${dash.nextMilestone.projectName}`
+                            ? `${new Date(dash.nextMilestone.dueDate) < new Date() ? "Overdue · " : ""}${dash.nextMilestone.name}`
                             : "No upcoming milestones"
                         }
                         icon={<CalendarClock className="size-5" />}
@@ -1622,10 +1705,10 @@ function PortalClientWorkspace() {
                   <div className="mt-6 grid gap-4 lg:grid-cols-3">
                     <CardShell className="lg:col-span-2">
                       <div className="flex items-center justify-between gap-2">
-                        <p className="text-[13px] font-semibold">This week</p>
+                        <p className="text-body-lg font-semibold">This week</p>
                         <button
-                          onClick={() => setTab("work")}
-                          className="text-[11.5px] font-semibold text-primary underline-offset-2 hover:underline dark:text-primary"
+                          onClick={() => goTab("work")}
+                          className="text-meta font-semibold text-primary underline-offset-2 hover:underline dark:text-primary"
                         >
                           See all work →
                         </button>
@@ -1638,43 +1721,43 @@ function PortalClientWorkspace() {
                           { label: "Overdue", value: dash.thisWeek?.overdue ?? 0, tone: "text-rose-600 dark:text-rose-400" },
                         ].map((s) => (
                           <div key={s.label} className="rounded-xl border border-border/60 bg-muted/30 px-3 py-2.5">
-                            <p className={cn("font-heading text-xl font-bold tabular-nums", s.tone)}>{s.value}</p>
-                            <p className="text-[11px] text-muted-foreground">{s.label}</p>
+                            <p className={cn("font-heading text-stat font-bold tabular-nums", s.tone)}>{s.value}</p>
+                            <p className="text-meta text-muted-foreground">{s.label}</p>
                           </div>
                         ))}
                       </div>
                       {dash.thisWeek && dash.thisWeek.blocked > 0 && (
-                        <p className="mt-3 rounded-lg bg-rose-500/10 px-3 py-2 text-[11.5px] text-rose-600 dark:text-rose-300">
+                        <p className="mt-3 rounded-lg bg-rose-500/10 px-3 py-2 text-meta text-rose-600 dark:text-rose-300">
                           {dash.thisWeek.blocked} item{dash.thisWeek.blocked === 1 ? "" : "s"} blocked — your project manager is on it.
                         </p>
                       )}
                     </CardShell>
 
                     <CardShell>
-                      <p className="text-[13px] font-semibold">Latest update</p>
+                      <p className="text-body-lg font-semibold">Latest update</p>
                       {dash.latestUpdate ? (
                         <div className="mt-2">
-                          <p className="text-[12px] font-semibold">{dash.latestUpdate.title}</p>
-                          <p className="text-[11px] text-muted-foreground">
+                          <p className="text-meta font-semibold">{dash.latestUpdate.title}</p>
+                          <p className="text-meta text-muted-foreground">
                             {dash.latestUpdate.projectName} · {formatDate(dash.latestUpdate.periodEnd)}
                           </p>
                           {dash.latestUpdate.note && (
-                            <p className="mt-2 line-clamp-4 text-[11.5px] leading-relaxed text-muted-foreground">
+                            <p className="mt-2 line-clamp-4 text-meta leading-relaxed text-muted-foreground">
                               {dash.latestUpdate.note}
                             </p>
                           )}
                           <button
                             onClick={() => downloadReport(dash.latestUpdate!, dash.latestUpdate!.projectName)}
                             disabled={reportBusy === dash.latestUpdate.id}
-                            className="mt-3 inline-flex items-center gap-1.5 rounded-lg border border-border px-2.5 py-1.5 text-[11px] font-semibold text-foreground transition-colors hover:border-primary/40 hover:bg-primary/5 disabled:opacity-50"
+                            className="mt-3 inline-flex items-center gap-1.5 rounded-lg border border-border px-2.5 py-1.5 text-meta font-semibold text-foreground transition-colors hover:border-primary/40 hover:bg-primary/5 disabled:opacity-50"
                           >
                             <FileDown className="size-3.5" />
                             {reportBusy === dash.latestUpdate.id ? "Preparing…" : "Download PDF"}
                           </button>
-                          {reportError && <p className="mt-1.5 text-[10.5px] text-rose-500">{reportError}</p>}
+                          {reportError && <p className="mt-1.5 text-micro text-rose-500">{reportError}</p>}
                         </div>
                       ) : (
-                        <p className="mt-2 text-[11.5px] text-muted-foreground">
+                        <p className="mt-2 text-meta text-muted-foreground">
                           No update shared yet — your project manager will post one soon.
                         </p>
                       )}
@@ -1686,29 +1769,29 @@ function PortalClientWorkspace() {
                     <div className="mt-4">
                       <CardShell className="flex flex-wrap items-center justify-between gap-4">
                         <div>
-                          <p className="text-[13px] font-semibold">Advertising this month</p>
-                          <p className="text-[11px] text-muted-foreground">
+                          <p className="text-body-lg font-semibold">Advertising this month</p>
+                          <p className="text-meta text-muted-foreground">
                             {dash.ads.lastSyncedAt ? `Synced ${timeAgo(dash.ads.lastSyncedAt)}` : "Not synced yet"}
                           </p>
                         </div>
                         <div className="flex flex-wrap items-center gap-6">
                           <div>
-                            <p className="text-[10.5px] font-semibold uppercase tracking-wider text-muted-foreground">Spend</p>
-                            <p className="font-heading text-[15px] font-bold tabular-nums">{formatBDT(dash.ads.monthSpend)}</p>
+                            <p className="text-micro font-semibold uppercase tracking-wider text-muted-foreground">Spend</p>
+                            <p className="font-heading text-section font-bold tabular-nums">{formatBDT(dash.ads.monthSpend)}</p>
                           </div>
                           <div>
-                            <p className="text-[10.5px] font-semibold uppercase tracking-wider text-muted-foreground">Conversions</p>
-                            <p className="font-heading text-[15px] font-bold tabular-nums">{formatNumber(dash.ads.monthConversions)}</p>
+                            <p className="text-micro font-semibold uppercase tracking-wider text-muted-foreground">Conversions</p>
+                            <p className="font-heading text-section font-bold tabular-nums">{formatNumber(dash.ads.monthConversions)}</p>
                           </div>
                           <div>
-                            <p className="text-[10.5px] font-semibold uppercase tracking-wider text-muted-foreground">ROAS</p>
-                            <p className="font-heading text-[15px] font-bold tabular-nums">
+                            <p className="text-micro font-semibold uppercase tracking-wider text-muted-foreground">ROAS</p>
+                            <p className="font-heading text-section font-bold tabular-nums">
                               {dash.ads.monthSpend ? `${(dash.ads.monthConversionValue / dash.ads.monthSpend).toFixed(2)}x` : "—"}
                             </p>
                           </div>
                           <button
-                            onClick={() => setTab("performance")}
-                            className="text-[12px] font-semibold text-primary underline-offset-2 hover:underline dark:text-primary"
+                            onClick={() => goTab("performance")}
+                            className="text-meta font-semibold text-primary underline-offset-2 hover:underline dark:text-primary"
                           >
                             View performance →
                           </button>
@@ -1727,8 +1810,8 @@ function PortalClientWorkspace() {
                           <CardShell key={`${m.role}-${m.id}`} className="flex items-center gap-3">
                             <Avatar name={m.name} />
                             <div className="min-w-0 flex-1">
-                              <p className="truncate text-[13px] font-semibold">{m.name}</p>
-                              <p className="text-[11px] text-muted-foreground">{m.role}</p>
+                              <p className="truncate text-body-lg font-semibold">{m.name}</p>
+                              <p className="text-meta text-muted-foreground">{m.role}</p>
                             </div>
                             {m.phone && (
                               <a
@@ -1772,10 +1855,10 @@ function PortalClientWorkspace() {
                                   <MessageSquare className="size-3.5 text-primary" />
                                 )}
                               </div>
-                              <p className="flex-1 text-[12.5px]">
+                              <p className="flex-1 text-body">
                                 {a.action === "LOGGED_IN" ? "You signed in to the portal" : a.action === "APPROVED_DELIVERABLE" ? "You reviewed a deliverable" : "You left a comment"}
                               </p>
-                              <span className="text-[11px] text-muted-foreground">{timeAgo(a.timestamp)}</span>
+                              <span className="text-meta text-muted-foreground">{timeAgo(a.timestamp)}</span>
                             </div>
                           ))}
                         </div>
@@ -1789,7 +1872,7 @@ function PortalClientWorkspace() {
                       title="Projects"
                       subtitle="Live progress across your active projects."
                       actions={
-                        <span className="inline-flex items-center gap-1.5 rounded-full border border-border bg-card px-3 py-1.5 text-[11.5px] text-muted-foreground">
+                        <span className="inline-flex items-center gap-1.5 rounded-full border border-border bg-card px-3 py-1.5 text-meta text-muted-foreground">
                           <ClipboardList className="size-3.5" />
                           {dash.taskStats.total} visible tasks · {dash.taskStats.done} done
                         </span>
@@ -1802,19 +1885,22 @@ function PortalClientWorkspace() {
                         {dash.projects.map((p) => {
                           const bill = (dash.billingSummary.byProject ?? []).find((b) => b.projectId === p.id);
                           return (
-                            <div key={p.id} onClick={() => openProjectById(p.id)} className="cursor-pointer">
+                            <button key={p.id} type="button" onClick={() => openProjectById(p.id)} className="block w-full cursor-pointer text-left">
                               <CardShell className="h-full transition-all hover:border-primary/30">
                               <div className="flex items-start justify-between gap-2">
-                                <p className="text-[14px] font-semibold">{p.name}</p>
+                                <p className="text-body-lg font-semibold">{p.name}</p>
                                 <StatusBadge status={p.status} />
                               </div>
                               <div className="mt-2"><BillingBadge billingType={p.billingType} /></div>
                               <div className="mt-3">
                                 <ProgressBar progress={p.progress} />
                               </div>
-                              <p className="mt-1.5 text-[11px] text-muted-foreground">{p.progress}% complete</p>
+                              <p className="mt-1.5 text-meta text-muted-foreground">
+                                {p.progress}% complete
+                                {typeof p.taskCount === "number" && p.taskCount > 0 ? ` · ${p.tasksDone ?? 0} of ${p.taskCount} tasks done` : ""}
+                              </p>
                               {bill && (
-                                <p className="mt-2 text-[11px] font-medium">
+                                <p className="mt-2 text-meta font-medium">
                                   {bill.billingType === "RECURRING" ? (
                                     <span className="text-primary">Monthly due {formatBDT(bill.monthlyDue)}</span>
                                   ) : (
@@ -1824,7 +1910,7 @@ function PortalClientWorkspace() {
                                   )}
                                 </p>
                               )}
-                              <p className="mt-2 text-[11.5px] text-muted-foreground">
+                              <p className="mt-2 text-meta text-muted-foreground">
                                 Next milestone:{" "}
                                 {p.nextMilestone ? (
                                   <span className={new Date(p.nextMilestone.dueDate) < new Date() ? "font-semibold text-rose-500" : ""}>
@@ -1836,7 +1922,7 @@ function PortalClientWorkspace() {
                                 )}
                               </p>
                               </CardShell>
-                            </div>
+                            </button>
                           );
                         })}
                       </div>
@@ -1850,7 +1936,7 @@ function PortalClientWorkspace() {
                       title="Recent invoices"
                       subtitle="Your latest invoices at a glance. Click a row to view and download."
                       actions={
-                        <button onClick={() => setTab("invoices")} className="text-[12.5px] font-semibold text-primary underline-offset-2 hover:underline dark:text-primary">
+                        <button onClick={() => goTab("invoices")} className="text-body font-semibold text-primary underline-offset-2 hover:underline dark:text-primary">
                           View all →
                         </button>
                       }
@@ -1863,23 +1949,22 @@ function PortalClientWorkspace() {
                           <THead>
                             <Th>Invoice</Th>
                             <Th>Amount</Th>
-                            <Th>Paid</Th>
+                            <Th className="hidden sm:table-cell">Paid</Th>
                             <Th>Status</Th>
                           </THead>
                           <tbody>
-                            {dash.invoices.slice(0, 5).map((inv, i) => (
+                            {dash.invoices.slice(0, 5).map((inv) => (
                               <Tr
                                 key={inv.id}
-                                index={i}
                                 onClick={() => openInvoiceById(inv.id)}
                                 className="cursor-pointer transition-colors hover:bg-muted/40"
                               >
                                 <Td>
                                   <p className="font-semibold">{inv.invoiceNumber}</p>
-                                  <p className="text-[11px] text-muted-foreground">Due {formatDate(inv.dueDate)}</p>
+                                  <p className="text-meta text-muted-foreground">Due {formatDate(inv.dueDate)}</p>
                                 </Td>
                                 <Td className="tabular-nums">{formatBDT(inv.amount)}</Td>
-                                <Td className="tabular-nums">{formatBDT(inv.paid)}</Td>
+                                <Td className="hidden tabular-nums sm:table-cell">{formatBDT(inv.paid)}</Td>
                                 <Td>
                                   <StatusBadge status={inv.status} />
                                 </Td>
@@ -1903,9 +1988,9 @@ function PortalClientWorkspace() {
               title="Work"
               subtitle="Every task your agency has shared with you, with live status."
               actions={
-                <span className="inline-flex items-center gap-1.5 rounded-full border border-border bg-card px-3 py-1.5 text-[11.5px] text-muted-foreground">
+                <span className="inline-flex items-center gap-1.5 rounded-full border border-border bg-card px-3 py-1.5 text-meta text-muted-foreground">
                   <ClipboardList className="size-3.5" />
-                  {work?.total ?? 0} shared tasks
+                  {work?.total ?? 0} shared task{(work?.total ?? 0) === 1 ? "" : "s"}
                 </span>
               }
             />
@@ -1928,7 +2013,7 @@ function PortalClientWorkspace() {
                     className="w-56 py-2 pl-8"
                   />
                 </div>
-                <Btn type="submit" variant="outline" className="px-3 py-2 text-[11.5px]">
+                <Btn type="submit" variant="outline" className="min-h-10 px-3 py-2 text-meta">
                   Search
                 </Btn>
               </form>
@@ -1946,7 +2031,7 @@ function PortalClientWorkspace() {
                       loadWork({ due: d.key, page: 1 });
                     }}
                     className={cn(
-                      "rounded-full border px-3 py-1.5 text-[11.5px] font-medium transition-colors",
+                      "min-h-10 rounded-full border px-3 py-1.5 text-meta font-medium transition-colors",
                       workDue === d.key
                         ? "border-primary/40 bg-primary/10 text-primary dark:text-primary"
                         : "border-border bg-card text-muted-foreground hover:text-foreground"
@@ -1975,7 +2060,7 @@ function PortalClientWorkspace() {
                     loadWork({ status: f.key, page: 1 });
                   }}
                   className={cn(
-                    "inline-flex items-center gap-1.5 rounded-full border px-3 py-1.5 text-[11.5px] font-medium transition-colors",
+                    "inline-flex min-h-10 items-center gap-1.5 rounded-full border px-3 py-1.5 text-meta font-medium transition-colors",
                     workStatus === f.key
                       ? "border-primary/40 bg-primary/10 text-primary dark:text-primary"
                       : "border-border bg-card text-muted-foreground hover:text-foreground"
@@ -1998,35 +2083,66 @@ function PortalClientWorkspace() {
               />
             ) : (
               <>
+                {/* Phones: card rows keep status/due visible without a sideways swipe. */}
+                <div className="flex flex-col gap-2 sm:hidden">
+                  {work.items.map((t) => {
+                    const overdue = !!t.dueDate && t.status !== "DONE" && new Date(t.dueDate) < new Date();
+                    return (
+                      <div key={t.id} className="rounded-xl border border-border/60 bg-card p-3">
+                        <div className="flex items-start justify-between gap-2">
+                          <p className="min-w-0 flex-1 text-body-lg font-medium">{t.title}</p>
+                          <StatusBadge status={t.status} />
+                        </div>
+                        {t.project && <p className="mt-1 truncate text-meta text-muted-foreground">{t.project.name}</p>}
+                        <div className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1 text-meta text-muted-foreground">
+                          {t.dueDate && (
+                            <span className={cn("tabular-nums", overdue && "font-semibold text-rose-500")}>
+                              {overdue ? "Overdue · " : "Due "}
+                              {formatDate(t.dueDate)}
+                            </span>
+                          )}
+                          {t.assignee && <span>{t.assignee.name}</span>}
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+                <div className="hidden sm:block">
                 <TableShell>
                   <table className="w-full">
                     <THead>
                       <Th>Task</Th>
-                      <Th>Project</Th>
+                      <Th className="hidden md:table-cell">Project</Th>
                       <Th>Status</Th>
                       <Th>Due</Th>
-                      <Th>Owner</Th>
+                      <Th className="hidden lg:table-cell">Owner</Th>
                     </THead>
                     <tbody>
-                      {work.items.map((t, i) => (
-                        <Tr key={t.id} index={i}>
-                          <Td>
-                            <p className="font-medium">{t.title}</p>
-                            {t.deliverable && (
-                              <p className="text-[11px] text-muted-foreground">Deliverable: {t.deliverable.title}</p>
-                            )}
-                          </Td>
-                          <Td className="text-muted-foreground">{t.project?.name ?? "—"}</Td>
-                          <Td>
-                            <StatusBadge status={t.status} />
-                          </Td>
-                          <Td className="tabular-nums">{t.dueDate ? formatDate(t.dueDate) : "—"}</Td>
-                          <Td className="text-muted-foreground">{t.assignee?.name ?? "—"}</Td>
-                        </Tr>
-                      ))}
+                      {work.items.map((t) => {
+                        const overdue = !!t.dueDate && t.status !== "DONE" && new Date(t.dueDate) < new Date();
+                        return (
+                          <Tr key={t.id}>
+                            <Td>
+                              <p className="font-medium">{t.title}</p>
+                              {t.deliverable && (
+                                <p className="text-meta text-muted-foreground">Deliverable: {t.deliverable.title}</p>
+                              )}
+                            </Td>
+                            <Td className="hidden text-muted-foreground md:table-cell">{t.project?.name ?? "—"}</Td>
+                            <Td>
+                              <StatusBadge status={t.status} />
+                            </Td>
+                            <Td className={cn("tabular-nums", overdue && "font-semibold text-rose-500")}>
+                              {t.dueDate ? (overdue ? `Overdue · ${formatDate(t.dueDate)}` : formatDate(t.dueDate)) : "—"}
+                            </Td>
+                            <Td className="hidden text-muted-foreground lg:table-cell">{t.assignee?.name ?? "—"}</Td>
+                          </Tr>
+                        );
+                      })}
                     </tbody>
                   </table>
                 </TableShell>
+                </div>
                 {workHasMore && (
                   <div className="mt-3 flex justify-center">
                     <Btn variant="outline" onClick={() => loadWork({ page: workPage + 1, append: true })} disabled={workLoading}>
@@ -2055,7 +2171,7 @@ function PortalClientWorkspace() {
                         loadAds(d);
                       }}
                       className={cn(
-                        "rounded-md px-2.5 py-1 text-[11.5px] font-semibold transition-colors",
+                        "min-h-9 rounded-md px-2.5 py-1 text-meta font-semibold transition-colors",
                         adsRange === d
                           ? "bg-brand-gradient text-white"
                           : "text-muted-foreground hover:text-foreground"
@@ -2070,7 +2186,7 @@ function PortalClientWorkspace() {
 
             {adsLoading ? (
               <div>
-                <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">{DASH_STAT_SKEL}</div>
+                <div className="grid grid-cols-2 gap-4 lg:grid-cols-4">{DASH_STAT_SKEL}</div>
                 <div className="mt-4">
                   <SkeletonBlock className="h-64" />
                 </div>
@@ -2093,7 +2209,7 @@ function PortalClientWorkspace() {
               />
             ) : (
               <>
-                <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
+                <div className="grid grid-cols-2 gap-4 lg:grid-cols-4">
                   <StatCard
                     label="Ad spend"
                     value={formatBDT(ads.metrics.spend)}
@@ -2132,7 +2248,7 @@ function PortalClientWorkspace() {
                   />
                 </div>
 
-                <div className="mt-4 grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
+                <div className="mt-4 grid grid-cols-2 gap-4 lg:grid-cols-4">
                   <MiniMetric label="Impressions" value={formatNumber(ads.metrics.impressions)} delta={ads.deltas.impressions} />
                   <MiniMetric label="Clicks" value={formatNumber(ads.metrics.clicks)} delta={ads.deltas.clicks} />
                   <MiniMetric label="CTR" value={`${ads.metrics.ctr.toFixed(2)}%`} delta={ads.deltas.ctr} />
@@ -2147,12 +2263,12 @@ function PortalClientWorkspace() {
                   <CardShell>
                     <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
                       <div>
-                        <p className="text-[13px] font-semibold">Spend & ROAS trend</p>
-                        <p className="text-[11px] text-muted-foreground">
+                        <p className="text-body-lg font-semibold">Spend & ROAS trend</p>
+                        <p className="text-meta text-muted-foreground">
                           {formatDate(ads.range.from)} → {formatDate(ads.range.to)}
                         </p>
                       </div>
-                      <div className="flex items-center gap-3 text-[11px] text-muted-foreground">
+                      <div className="flex items-center gap-3 text-meta text-muted-foreground">
                         <span className="inline-flex items-center gap-1.5">
                           <span className="size-2 rounded-full" style={{ background: "var(--chart-1)" }} /> Spend
                         </span>
@@ -2164,7 +2280,7 @@ function PortalClientWorkspace() {
                     {adsTrend && adsTrend.length > 0 ? (
                       <AdsTrendChart data={adsTrend} />
                     ) : (
-                      <p className="py-10 text-center text-[12px] text-muted-foreground">No trend data</p>
+                      <p className="py-10 text-center text-meta text-muted-foreground">No trend data</p>
                     )}
                   </CardShell>
                 </div>
@@ -2176,12 +2292,12 @@ function PortalClientWorkspace() {
                       {ads.platforms.map((p) => (
                         <CardShell key={p.provider}>
                           <div className="flex items-center justify-between">
-                            <p className="text-[13px] font-semibold">{p.provider === "META" ? "Meta" : p.provider === "GOOGLE" ? "Google Ads" : p.provider}</p>
-                            <span className="rounded-full bg-primary/10 px-2 py-0.5 text-[10.5px] font-bold text-primary dark:text-primary">
+                            <p className="text-body-lg font-semibold">{p.provider === "META" ? "Meta" : p.provider === "GOOGLE" ? "Google Ads" : p.provider}</p>
+                            <span className="rounded-full bg-primary/10 px-2 py-0.5 text-micro font-bold text-primary dark:text-primary">
                               {p.roas.toFixed(2)}x ROAS
                             </span>
                           </div>
-                          <div className="mt-3 grid grid-cols-2 gap-2 text-[11.5px]">
+                          <div className="mt-3 grid grid-cols-2 gap-2 text-meta">
                             <div>
                               <p className="text-muted-foreground">Spend</p>
                               <p className="font-semibold tabular-nums">{formatBDT(p.spend)}</p>
@@ -2221,11 +2337,11 @@ function PortalClientWorkspace() {
                           <Th>CTR</Th>
                         </THead>
                         <tbody>
-                          {adsCampaigns.map((c, i) => (
-                            <Tr key={c.id} index={i}>
+                          {adsCampaigns.map((c) => (
+                            <Tr key={c.id}>
                               <Td>
                                 <p className="font-medium">{c.name}</p>
-                                <p className="text-[11px] text-muted-foreground">
+                                <p className="text-meta text-muted-foreground">
                                   {c.provider === "META" ? "Meta" : c.provider === "GOOGLE" ? "Google" : c.provider}
                                   {c.status ? ` · ${c.status.toLowerCase()}` : ""}
                                 </p>
@@ -2268,7 +2384,7 @@ function PortalClientWorkspace() {
                       key={f.key}
                       onClick={() => setProjFilter(f.key)}
                       className={cn(
-                        "rounded-full px-3 py-1.5 text-[11.5px] font-semibold transition-colors",
+                        "min-h-10 rounded-full px-3 py-1.5 text-meta font-semibold transition-colors",
                         projFilter === f.key
                           ? "bg-brand-gradient text-white"
                           : "border border-border bg-card text-muted-foreground hover:text-foreground"
@@ -2287,30 +2403,33 @@ function PortalClientWorkspace() {
                           ? ["COMPLETED", "ARCHIVED"].includes(p.status)
                           : true
                     )
-                    .map((p) => (
-                      <CardShell key={p.id} className="cursor-pointer transition-all hover:border-primary/30">
-                        <div onClick={() => openProjectById(p.id)}>
+                    .map((p) => {
+                      const done = p.tasks.filter((t) => t.status === "DONE" || t.status === "COMPLETED").length;
+                      return (
+                      <button key={p.id} type="button" onClick={() => openProjectById(p.id)} className="block w-full cursor-pointer text-left">
+                        <CardShell className="h-full transition-all hover:border-primary/30">
                           <div className="flex items-start justify-between gap-2">
-                            <p className="text-[14px] font-semibold">{p.name}</p>
+                            <p className="text-body-lg font-semibold">{p.name}</p>
                             <StatusBadge status={p.status} />
                           </div>
                           <div className="mt-2 flex items-center gap-1.5">
                             <BillingBadge billingType={p.billingType} />
                             {p.healthStatus && <StatusBadge status={p.healthStatus} />}
                           </div>
-                          <p className="mt-2 text-[11px] text-muted-foreground">
+                          <p className="mt-2 text-meta text-muted-foreground">
                             {formatDate(p.startDate)} → {formatDate(p.targetEndDate)}
                           </p>
                           <div className="mt-3">
                             <ProgressBar progress={p.progress} />
                           </div>
-                          <p className="mt-1.5 text-[11px] text-muted-foreground">
-                            {p.progress}% complete · {p.milestones.length} milestones · {p.tasks.length} tasks
+                          <p className="mt-1.5 text-meta text-muted-foreground">
+                            {p.progress}% complete · {done} of {p.tasks.length} tasks done · {p.milestones.length} milestone{p.milestones.length === 1 ? "" : "s"}
                           </p>
-                          <p className="mt-3 text-[11.5px] font-medium text-primary dark:text-primary">View details →</p>
-                        </div>
-                      </CardShell>
-                    ))}
+                          <p className="mt-3 text-meta font-medium text-primary dark:text-primary">View details →</p>
+                        </CardShell>
+                      </button>
+                      );
+                    })}
                 </div>
               </>
             )}
@@ -2321,7 +2440,7 @@ function PortalClientWorkspace() {
           <div>
             <PageHeader title="Files" subtitle="Deliverables shared with you, newest first." />
             {fileError && (
-              <p className="mb-3 rounded-xl border border-rose-500/30 bg-rose-500/10 px-3 py-2 text-[12px] text-rose-600 dark:text-rose-300">
+              <p className="mb-3 rounded-xl border border-rose-500/30 bg-rose-500/10 px-3 py-2 text-meta text-rose-600 dark:text-rose-300">
                 {fileError}
               </p>
             )}
@@ -2332,59 +2451,104 @@ function PortalClientWorkspace() {
             ) : !files || files.length === 0 ? (
               <EmptyState title="No files yet" hint="Files your agency shares will appear here." />
             ) : (
-              <TableShell>
-                <table className="w-full">
-                  <THead>
-                    <Th>File</Th>
-                    <Th>Project</Th>
-                    <Th>Uploaded</Th>
-                    <Th>Status</Th>
-                    <Th>Action</Th>
-                  </THead>
-                  <tbody>
-                    {files.map((f, i) => (
-                      <Tr key={f.id} index={i}>
-                        <Td>
-                          <p className="font-medium">{f.fileName}</p>
-                          <p className="text-[11px] text-muted-foreground">
+              <>
+                <div className="flex flex-col gap-2 sm:hidden">
+                  {files.map((f) => (
+                    <div key={f.id} className="rounded-xl border border-border/60 bg-card p-3">
+                      <div className="flex items-start justify-between gap-2">
+                        <div className="min-w-0 flex-1">
+                          <p className="truncate font-medium">{f.fileName}</p>
+                          <p className="mt-0.5 text-meta text-muted-foreground">
                             v{f.versionNumber ?? 1}
                             {f.size ? ` · ${Math.max(1, Math.round(f.size / 1024))} KB` : ""}
                           </p>
-                        </Td>
-                        <Td className="text-muted-foreground">{f.project?.name ?? "—"}</Td>
-                        <Td className="tabular-nums">{formatDate(f.uploadedAt)}</Td>
-                        <Td><StatusBadge status={f.approvalStatus} /></Td>
-                        <Td>
-                          <div className="flex flex-wrap items-center gap-1.5">
+                        </div>
+                        <StatusBadge status={f.approvalStatus} />
+                      </div>
+                      {f.project?.name && <p className="mt-1 truncate text-meta text-muted-foreground">{f.project.name} · {formatDate(f.uploadedAt)}</p>}
+                      <div className="mt-2 flex flex-wrap items-center gap-1.5">
+                        <button
+                          onClick={() => downloadPortalFile(f.id, f.fileName)}
+                          className="inline-flex min-h-10 items-center gap-1 rounded-lg px-2 text-meta font-semibold text-primary hover:bg-primary/10"
+                        >
+                          Download <Download className="size-3.5" />
+                        </button>
+                        {f.approvalStatus !== "APPROVED" && (
+                          <>
                             <button
-                              onClick={() => downloadPortalFile(f.id, f.fileName)}
-                              className="inline-flex items-center gap-1 rounded-lg px-2 py-1 text-[11.5px] font-semibold text-primary hover:bg-primary/10"
+                              onClick={() => { setApprovalFile(f); setDecision("APPROVED"); setRevisionNotes(""); setApprovalError(null); }}
+                              className="min-h-10 rounded-lg bg-emerald-500/10 px-2.5 text-meta font-semibold text-emerald-600 hover:bg-emerald-500/20 dark:text-emerald-300"
                             >
-                              Download <Download className="size-3.5" />
+                              Approve
                             </button>
-                            {f.approvalStatus !== "APPROVED" && (
-                              <>
-                                <button
-                                  onClick={() => { setApprovalFile(f); setDecision("APPROVED"); setRevisionNotes(""); setApprovalError(null); }}
-                                  className="rounded-lg bg-emerald-500/10 px-2 py-1 text-[11px] font-semibold text-emerald-600 hover:bg-emerald-500/20 dark:text-emerald-300"
-                                >
-                                  Approve
-                                </button>
-                                <button
-                                  onClick={() => { setApprovalFile(f); setDecision("REVISION_REQUESTED"); setRevisionNotes(""); setApprovalError(null); }}
-                                  className="rounded-lg bg-amber-500/10 px-2 py-1 text-[11px] font-semibold text-amber-600 hover:bg-amber-500/20 dark:text-amber-300"
-                                >
-                                  Request revision
-                                </button>
-                              </>
-                            )}
-                          </div>
-                        </Td>
-                      </Tr>
-                    ))}
-                  </tbody>
-                </table>
-              </TableShell>
+                            <button
+                              onClick={() => { setApprovalFile(f); setDecision("REVISION_REQUESTED"); setRevisionNotes(""); setApprovalError(null); }}
+                              className="min-h-10 rounded-lg bg-amber-500/10 px-2.5 text-meta font-semibold text-amber-600 hover:bg-amber-500/20 dark:text-amber-300"
+                            >
+                              Request revision
+                            </button>
+                          </>
+                        )}
+                      </div>
+                    </div>
+                  ))}
+                </div>
+                <div className="hidden sm:block">
+                <TableShell>
+                  <table className="w-full">
+                    <THead>
+                      <Th>File</Th>
+                      <Th className="hidden md:table-cell">Project</Th>
+                      <Th className="hidden lg:table-cell">Uploaded</Th>
+                      <Th>Status</Th>
+                      <Th>Action</Th>
+                    </THead>
+                    <tbody>
+                      {files.map((f) => (
+                        <Tr key={f.id}>
+                          <Td>
+                            <p className="font-medium">{f.fileName}</p>
+                            <p className="text-meta text-muted-foreground">
+                              v{f.versionNumber ?? 1}
+                              {f.size ? ` · ${Math.max(1, Math.round(f.size / 1024))} KB` : ""}
+                            </p>
+                          </Td>
+                          <Td className="hidden text-muted-foreground md:table-cell">{f.project?.name ?? "—"}</Td>
+                          <Td className="hidden tabular-nums lg:table-cell">{formatDate(f.uploadedAt)}</Td>
+                          <Td><StatusBadge status={f.approvalStatus} /></Td>
+                          <Td>
+                            <div className="flex flex-wrap items-center gap-1.5">
+                              <button
+                                onClick={() => downloadPortalFile(f.id, f.fileName)}
+                                className="inline-flex min-h-9 items-center gap-1 rounded-lg px-2 text-meta font-semibold text-primary hover:bg-primary/10"
+                              >
+                                Download <Download className="size-3.5" />
+                              </button>
+                              {f.approvalStatus !== "APPROVED" && (
+                                <>
+                                  <button
+                                    onClick={() => { setApprovalFile(f); setDecision("APPROVED"); setRevisionNotes(""); setApprovalError(null); }}
+                                    className="min-h-9 rounded-lg bg-emerald-500/10 px-2 text-meta font-semibold text-emerald-600 hover:bg-emerald-500/20 dark:text-emerald-300"
+                                  >
+                                    Approve
+                                  </button>
+                                  <button
+                                    onClick={() => { setApprovalFile(f); setDecision("REVISION_REQUESTED"); setRevisionNotes(""); setApprovalError(null); }}
+                                    className="min-h-9 rounded-lg bg-amber-500/10 px-2 text-meta font-semibold text-amber-600 hover:bg-amber-500/20 dark:text-amber-300"
+                                  >
+                                    Request revision
+                                  </button>
+                                </>
+                              )}
+                            </div>
+                          </Td>
+                        </Tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </TableShell>
+                </div>
+              </>
             )}
           </div>
         )}
@@ -2403,21 +2567,21 @@ function PortalClientWorkspace() {
                 {updates.map((r) => (
                   <CardShell key={r.id} className="flex flex-col justify-between gap-3">
                     <div>
-                      <p className="text-[13px] font-semibold">{r.title}</p>
-                      <p className="mt-0.5 text-[11px] text-muted-foreground">
+                      <p className="text-body-lg font-semibold">{r.title}</p>
+                      <p className="mt-0.5 text-meta text-muted-foreground">
                         {r.project?.name ? `${r.project.name} · ` : ""}
                         {formatDate(r.periodStart)} → {formatDate(r.periodEnd)}
                       </p>
-                      {r.note && <p className="mt-2 line-clamp-3 text-[11.5px] text-muted-foreground">{r.note}</p>}
+                      {r.note && <p className="mt-2 line-clamp-3 text-meta text-muted-foreground">{r.note}</p>}
                     </div>
                     <div className="flex items-center justify-between">
-                      <span className="text-[10.5px] text-muted-foreground">
+                      <span className="text-micro text-muted-foreground">
                         {Array.isArray(r.completed) ? r.completed.length : 0} completed ·{" "}
                         {Array.isArray(r.pending) ? r.pending.length : 0} pending
                       </span>
                       <Btn
                         variant="outline"
-                        className="px-2.5 py-1.5 text-[11px]"
+                        className="px-2.5 py-1.5 text-meta"
                         onClick={() => downloadReport(r, r.project?.name)}
                         disabled={reportBusy === r.id}
                       >
@@ -2429,7 +2593,7 @@ function PortalClientWorkspace() {
                 ))}
               </div>
             )}
-            {reportError && <p className="mt-2 text-[11.5px] text-rose-500">{reportError}</p>}
+            {reportError && <p className="mt-2 text-meta text-rose-500">{reportError}</p>}
           </div>
         )}
 
@@ -2437,11 +2601,13 @@ function PortalClientWorkspace() {
           <div>
             <PageHeader title="Calendar" subtitle="What we are publishing and when — approved work only." />
             <CardShell>
-              <div className="mb-3 flex items-center justify-between">
+              <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
                 <div className="flex items-center gap-1">
                   <Btn
                     variant="ghost"
-                    className="!px-2"
+                    aria-label="Previous month"
+                    title="Previous month"
+                    className="!px-3"
                     onClick={() => {
                       const m = shiftMonth(`${calendarMonth}-01`, -1).slice(0, 7);
                       setCalendarMonth(m);
@@ -2450,10 +2616,12 @@ function PortalClientWorkspace() {
                   >
                     <ArrowRightCircle className="size-4 rotate-180" />
                   </Btn>
-                  <span className="min-w-[140px] text-center text-[13px] font-semibold">{monthLabel(`${calendarMonth}-01`)}</span>
+                  <span className="min-w-[110px] text-center text-body-lg font-semibold sm:min-w-[140px]">{monthLabel(`${calendarMonth}-01`)}</span>
                   <Btn
                     variant="ghost"
-                    className="!px-2"
+                    aria-label="Next month"
+                    title="Next month"
+                    className="!px-3"
                     onClick={() => {
                       const m = shiftMonth(`${calendarMonth}-01`, 1).slice(0, 7);
                       setCalendarMonth(m);
@@ -2465,7 +2633,7 @@ function PortalClientWorkspace() {
                 </div>
                 <Btn
                   variant="outline"
-                  className="px-2.5 py-1.5 text-[11px]"
+                  className="px-2.5 py-1.5 text-meta"
                   onClick={() => {
                     const m = new Date().toISOString().slice(0, 7);
                     setCalendarMonth(m);
@@ -2478,12 +2646,17 @@ function PortalClientWorkspace() {
 
               {calendarLoading ? (
                 <SkeletonBlock className="h-72" />
+              ) : (calendarData?.items ?? []).length === 0 ? (
+                <EmptyState
+                  title="Nothing scheduled this month"
+                  hint="Approved posts and client-visible meetings will appear here once the agency schedules them."
+                />
               ) : (
                 <div className="overflow-x-auto">
-                  <div className="min-w-[680px]">
+                  <div className="min-w-[560px]">
                     <div className="grid grid-cols-7 border-b border-border/60">
                       {["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"].map((w) => (
-                        <div key={w} className="py-1.5 text-center text-[9.5px] font-bold uppercase tracking-wide text-muted-foreground">
+                        <div key={w} className="py-1.5 text-center text-micro font-bold uppercase tracking-wide text-muted-foreground">
                           {w}
                         </div>
                       ))}
@@ -2495,25 +2668,29 @@ function PortalClientWorkspace() {
                           <div
                             key={date}
                             className={cn(
-                              "min-h-[86px] border-b border-r border-border/40 p-1",
+                              "min-h-[112px] border-b border-r border-border/40 p-1",
                               !inMonth && "bg-muted/20",
                               date === new Date().toISOString().slice(0, 10) && "bg-primary/5"
                             )}
                           >
-                            <span className={cn("text-[10px] font-bold tabular-nums", inMonth ? "text-foreground" : "text-muted-foreground/40")}>
+                            <span className={cn("text-micro font-bold tabular-nums", inMonth ? "text-foreground" : "text-muted-foreground")}>
                               {Number(date.slice(8))}
                             </span>
                             <div className="mt-0.5 flex flex-col gap-0.5">
-                              {rows.slice(0, 3).map((r: any) => (
+                              {rows.slice(0, 2).map((r: any) => (
                                 <div key={r.key} className="rounded bg-primary/10 px-1 py-0.5" title={r.title}>
-                                  <p className="truncate text-[9px] font-semibold leading-tight">{r.title}</p>
-                                  <p className="truncate text-[8px] text-muted-foreground">
+                                  <p className="truncate text-micro font-semibold leading-tight">{r.title}</p>
+                                  <p className="truncate text-micro text-muted-foreground">
                                     {r.time ? `${r.time} · ` : ""}
                                     {(r.platforms ?? []).join(", ") || (r.source === "MILESTONE" ? "Milestone" : "")}
                                   </p>
                                 </div>
                               ))}
-                              {rows.length > 3 && <span className="px-1 text-[8px] text-muted-foreground">+{rows.length - 3} more</span>}
+                              {rows.length > 2 && (
+                                <span className="px-1 text-micro text-muted-foreground" title={rows.slice(2).map((r: any) => r.title).join(", ")}>
+                                  +{rows.length - 2} more
+                                </span>
+                              )}
                             </div>
                           </div>
                         );
@@ -2522,7 +2699,7 @@ function PortalClientWorkspace() {
                   </div>
                 </div>
               )}
-              <p className="mt-2 text-[10px] text-muted-foreground">
+              <p className="mt-2 text-micro text-muted-foreground">
                 Only approved posts and client-visible meetings are shown. Drafts stay with the agency until they are ready.
               </p>
             </CardShell>
@@ -2540,33 +2717,35 @@ function PortalClientWorkspace() {
               <EmptyState title="No invoices yet" hint="Invoices will appear here once issued." />
             ) : (
               <>
-                <div className="mb-4 grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+                <div className="mb-4 grid grid-cols-2 gap-3 lg:grid-cols-4">
                   <div className="rounded-xl border border-border/60 bg-card px-3 py-2.5">
-                    <p className="text-[10px] font-bold uppercase tracking-wider text-muted-foreground">Total paid</p>
-                    <p className="mt-0.5 text-[14px] font-heading font-bold tabular-nums text-emerald-500">{formatBDT(invoiceSummary?.totalCollected ?? 0)}</p>
+                    <p className="text-micro font-bold uppercase tracking-wider text-muted-foreground">Total paid</p>
+                    <p className="mt-0.5 text-body-lg font-heading font-bold tabular-nums text-emerald-500">{formatBDT(invoiceSummary?.totalCollected ?? 0)}</p>
                   </div>
                   <div className="rounded-xl border border-border/60 bg-card px-3 py-2.5">
-                    <p className="text-[10px] font-bold uppercase tracking-wider text-muted-foreground">Pending</p>
-                    <p className={cn("mt-0.5 text-[14px] font-heading font-bold tabular-nums", Number(invoiceSummary?.totalOutstanding ?? 0) > 0 ? "text-amber-500" : "text-emerald-500")}>
+                    <p className="text-micro font-bold uppercase tracking-wider text-muted-foreground">Pending</p>
+                    <p className={cn("mt-0.5 text-body-lg font-heading font-bold tabular-nums", Number(invoiceSummary?.totalOutstanding ?? 0) > 0 ? "text-amber-500" : "text-emerald-500")}>
                       {formatBDT(invoiceSummary?.totalOutstanding ?? 0)}
                     </p>
                   </div>
                   <div className="rounded-xl border border-border/60 bg-card px-3 py-2.5">
-                    <p className="text-[10px] font-bold uppercase tracking-wider text-muted-foreground">Overdue</p>
-                    <p className={cn("mt-0.5 text-[14px] font-heading font-bold tabular-nums", Number(invoiceSummary?.overdueAmount ?? 0) > 0 ? "text-rose-500" : "text-emerald-500")}>
+                    <p className="text-micro font-bold uppercase tracking-wider text-muted-foreground">Overdue</p>
+                    <p className={cn("mt-0.5 text-body-lg font-heading font-bold tabular-nums", Number(invoiceSummary?.overdueAmount ?? 0) > 0 ? "text-rose-500" : "text-emerald-500")}>
                       {formatBDT(invoiceSummary?.overdueAmount ?? 0)}
                     </p>
                   </div>
-                  <div className="rounded-xl border border-primary/25 bg-primary/5 px-3 py-2.5">
-                    <p className="text-[10px] font-bold uppercase tracking-wider text-primary">Due this month</p>
-                    <p className="mt-0.5 text-[14px] font-heading font-bold tabular-nums text-primary">{formatBDT(invoiceSummary?.totalMonthlyDue ?? 0)}</p>
+                  <div className={cn("rounded-xl border px-3 py-2.5", Number(invoiceSummary?.totalMonthlyDue ?? 0) > 0 ? "border-primary/25 bg-primary/5" : "border-border/60 bg-card")}>
+                    <p className={cn("text-micro font-bold uppercase tracking-wider", Number(invoiceSummary?.totalMonthlyDue ?? 0) > 0 ? "text-primary" : "text-muted-foreground")}>Due this month</p>
+                    <p className={cn("mt-0.5 text-body-lg font-heading font-bold tabular-nums", Number(invoiceSummary?.totalMonthlyDue ?? 0) > 0 ? "text-primary" : "text-muted-foreground")}>
+                      {Number(invoiceSummary?.totalMonthlyDue ?? 0) > 0 ? formatBDT(invoiceSummary?.totalMonthlyDue ?? 0) : "—"}
+                    </p>
                   </div>
                 </div>
 
                 {invoiceByProject.length > 0 && (
                   <div className="mb-5">
-                    <p className="mb-2 font-heading text-[14px] font-semibold">Billing by project</p>
-                    <p className="mb-3 text-[11.5px] text-muted-foreground">
+                    <p className="mb-2 font-heading text-body-lg font-semibold">Billing by project</p>
+                    <p className="mb-3 text-meta text-muted-foreground">
                       One-time projects show full billing · monthly projects show only this month&apos;s amount due.
                     </p>
                     <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
@@ -2575,35 +2754,72 @@ function PortalClientWorkspace() {
                   </div>
                 )}
 
+                <div className="flex flex-col gap-2 sm:hidden">
+                  {invoices?.map((inv) => (
+                    <button
+                      key={inv.id}
+                      type="button"
+                      onClick={() => setOpenInvoice(inv)}
+                      className="w-full rounded-xl border border-border/60 bg-card p-3 text-left transition-colors hover:border-primary/30"
+                    >
+                      <div className="flex items-start justify-between gap-2">
+                        <div className="min-w-0">
+                          <p className="font-semibold">{inv.invoiceNumber}</p>
+                          {inv.project && <p className="mt-0.5 truncate text-meta text-muted-foreground">{inv.project.name}</p>}
+                        </div>
+                        <StatusBadge status={inv.status} />
+                      </div>
+                      <div className="mt-2 grid grid-cols-2 gap-2 text-meta">
+                        <div>
+                          <p className="text-muted-foreground">Amount</p>
+                          <p className="font-semibold tabular-nums">{formatBDT(inv.amount)}</p>
+                        </div>
+                        <div>
+                          <p className="text-muted-foreground">Balance</p>
+                          <p className={cn("font-semibold tabular-nums", inv.balance > 0 ? "text-amber-600 dark:text-amber-400" : "text-emerald-600 dark:text-emerald-400")}>
+                            {formatBDT(inv.balance)}
+                          </p>
+                        </div>
+                        <div>
+                          <p className="text-muted-foreground">Due</p>
+                          <p className="tabular-nums">{formatDate(inv.dueDate)}</p>
+                        </div>
+                        <div>
+                          <p className="text-muted-foreground">Paid</p>
+                          <p className="tabular-nums text-emerald-600 dark:text-emerald-400">{formatBDT(inv.paid)}</p>
+                        </div>
+                      </div>
+                    </button>
+                  ))}
+                </div>
+
+                <div className="hidden sm:block">
                 <TableShell>
                   <table className="w-full">
                     <THead>
                       <Th>Invoice #</Th>
-                      <Th>Project</Th>
-                      <Th>Issue</Th>
-                      <Th>Due</Th>
+                      <Th className="hidden xl:table-cell">Project</Th>
+                      <Th className="hidden sm:table-cell">Due</Th>
                       <Th className="text-right">Amount</Th>
-                      <Th className="text-right">Paid</Th>
-                      <Th className="text-right">Balance</Th>
+                      <Th className="hidden text-right xl:table-cell">Paid</Th>
+                      <Th className="hidden text-right lg:table-cell">Balance</Th>
                       <Th>Status</Th>
                     </THead>
                     <tbody>
-                      {invoices?.map((inv, i) => (
+                      {invoices?.map((inv) => (
                         <Tr
                           key={inv.id}
-                          index={i}
                           onClick={() => setOpenInvoice(inv)}
                           className="cursor-pointer transition-colors hover:bg-muted/40"
                         >
                           <Td>
                             <p className="font-semibold">{inv.invoiceNumber}</p>
                           </Td>
-                          <Td className="text-muted-foreground">{inv.project?.name ?? "—"}</Td>
-                          <Td>{formatDate(inv.issueDate)}</Td>
-                          <Td>{formatDate(inv.dueDate)}</Td>
+                          <Td className="hidden text-muted-foreground xl:table-cell">{inv.project?.name ?? "—"}</Td>
+                          <Td className="hidden sm:table-cell">{formatDate(inv.dueDate)}</Td>
                           <Td className="text-right tabular-nums">{formatBDT(inv.amount)}</Td>
-                          <Td className="text-right tabular-nums text-emerald-500">{formatBDT(inv.paid)}</Td>
-                          <Td className="text-right tabular-nums">{formatBDT(inv.balance)}</Td>
+                          <Td className="hidden text-right tabular-nums text-emerald-500 xl:table-cell">{formatBDT(inv.paid)}</Td>
+                          <Td className="hidden text-right tabular-nums lg:table-cell">{formatBDT(inv.balance)}</Td>
                           <Td>
                             <StatusBadge status={inv.status} />
                           </Td>
@@ -2612,6 +2828,7 @@ function PortalClientWorkspace() {
                     </tbody>
                   </table>
                 </TableShell>
+                </div>
               </>
             )}
 
@@ -2619,33 +2836,33 @@ function PortalClientWorkspace() {
               <div className="mt-6 rounded-2xl border border-border/60 bg-card p-4">
                 <div className="flex flex-wrap items-start justify-between gap-3">
                   <div>
-                    <p className="flex items-center gap-1.5 font-heading text-[14px] font-semibold">
+                    <p className="flex items-center gap-1.5 font-heading text-body-lg font-semibold">
                       <CircleDollarSign className="size-4 text-primary" /> USD purchases
                     </p>
-                    <p className="mt-0.5 text-[11.5px] text-muted-foreground">
+                    <p className="mt-0.5 text-meta text-muted-foreground">
                       Dollars you bought from us — the rate applied and the BDT you paid.
                     </p>
                   </div>
                   <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
                     <div className="rounded-xl border border-border/60 px-3 py-2">
-                      <p className="text-[9.5px] font-bold uppercase tracking-wider text-muted-foreground">USD bought</p>
-                      <p className="mt-0.5 text-[13px] font-heading font-bold tabular-nums">
+                      <p className="text-micro font-bold uppercase tracking-wider text-muted-foreground">USD bought</p>
+                      <p className="mt-0.5 text-body-lg font-heading font-bold tabular-nums">
                         ${formatNumber(dollarPurchases.summary.totalUsd)}
                       </p>
                     </div>
                     <div className="rounded-xl border border-border/60 px-3 py-2">
-                      <p className="text-[9.5px] font-bold uppercase tracking-wider text-muted-foreground">BDT paid</p>
-                      <p className="mt-0.5 text-[13px] font-heading font-bold tabular-nums">{formatBDT(dollarPurchases.summary.totalBdt)}</p>
+                      <p className="text-micro font-bold uppercase tracking-wider text-muted-foreground">BDT paid</p>
+                      <p className="mt-0.5 text-body-lg font-heading font-bold tabular-nums">{formatBDT(dollarPurchases.summary.totalBdt)}</p>
                     </div>
                     <div className="rounded-xl border border-border/60 px-3 py-2">
-                      <p className="text-[9.5px] font-bold uppercase tracking-wider text-muted-foreground">Avg rate</p>
-                      <p className="mt-0.5 text-[13px] font-heading font-bold tabular-nums">
+                      <p className="text-micro font-bold uppercase tracking-wider text-muted-foreground">Avg rate</p>
+                      <p className="mt-0.5 text-body-lg font-heading font-bold tabular-nums">
                         {dollarPurchases.summary.averageRate ? `৳${dollarPurchases.summary.averageRate.toFixed(2)} / $` : "—"}
                       </p>
                     </div>
                     <div className="rounded-xl border border-border/60 px-3 py-2">
-                      <p className="text-[9.5px] font-bold uppercase tracking-wider text-muted-foreground">Purchases</p>
-                      <p className="mt-0.5 text-[13px] font-heading font-bold tabular-nums">{dollarPurchases.summary.count}</p>
+                      <p className="text-micro font-bold uppercase tracking-wider text-muted-foreground">Purchases</p>
+                      <p className="mt-0.5 text-body-lg font-heading font-bold tabular-nums">{dollarPurchases.summary.count}</p>
                     </div>
                   </div>
                 </div>
@@ -2662,10 +2879,10 @@ function PortalClientWorkspace() {
                         <Th className="hidden sm:table-cell">Method</Th>
                       </THead>
                       <tbody>
-                        {dollarPurchases.purchases.map((p, i) => (
-                          <Tr key={p.id} index={i}>
+                        {dollarPurchases.purchases.map((p) => (
+                          <Tr key={p.id}>
                             <Td>{formatDate(p.date)}</Td>
-                            <Td className="font-mono text-[11px] text-muted-foreground">{p.reference}</Td>
+                            <Td className="font-mono text-meta text-muted-foreground">{p.reference}</Td>
                             <Td className="text-right tabular-nums">${formatNumber(p.usdAmount)}</Td>
                             <Td className="text-right tabular-nums">৳{p.rate.toFixed(2)}</Td>
                             <Td className="text-right font-semibold tabular-nums">{formatBDT(p.bdtAmount)}</Td>
@@ -2689,27 +2906,32 @@ function PortalClientWorkspace() {
               title="Messages"
               subtitle="Talk directly with your agency team — everything stays in one place."
               actions={
-                <span className="inline-flex items-center gap-1.5 rounded-full border border-border bg-card px-3 py-1.5 text-[11.5px] text-muted-foreground">
+                <span className="inline-flex items-center gap-1.5 rounded-full border border-border bg-card px-3 py-1.5 text-meta text-muted-foreground">
                   <MessageSquare className="size-3.5" />
-                  {threadMessages.length} message{threadMessages.length === 1 ? "" : "s"}
+                  {threads
+                    ? threads.reduce((sum, t) => sum + t.messageCount, 0)
+                    : threadMessages.length}{" "}
+                  message{(threads ? threads.reduce((sum, t) => sum + t.messageCount, 0) : threadMessages.length) === 1 ? "" : "s"}
                 </span>
               }
             />
 
             <div className="grid gap-4 lg:grid-cols-[260px_1fr]">
-              <CardShell className="h-fit p-2">
-                <div className="flex flex-col gap-1">
+              <CardShell className="h-fit min-w-0 p-2">
+                <div className="flex min-w-0 flex-col gap-1">
                   {(threads ?? []).map((t) => (
                     <button
                       key={t.threadKey}
+                      title={t.title}
                       onClick={() => {
                         if (t.threadKey === activeThread) return;
+                        if (t.unread) setMessageUnread((prev) => Math.max(0, prev - 1));
                         setActiveThread(t.threadKey);
                         setMessages(null);
                         loadMessages(t.threadKey);
                       }}
                       className={cn(
-                        "flex items-center gap-2 rounded-lg px-3 py-2 text-left transition-colors",
+                        "flex w-full min-w-0 items-center gap-2 rounded-lg px-3 py-2 text-left transition-colors",
                         activeThread === t.threadKey
                           ? "bg-primary/10 text-primary dark:text-primary"
                           : "text-muted-foreground hover:bg-muted/60 hover:text-foreground"
@@ -2719,8 +2941,8 @@ function PortalClientWorkspace() {
                         {t.type === "general" ? <Inbox className="size-3.5" /> : <FolderOpen className="size-3.5" />}
                       </span>
                       <span className="min-w-0 flex-1">
-                        <span className="block truncate text-[12.5px] font-semibold">{t.title}</span>
-                        <span className="block truncate text-[10.5px] opacity-70">
+                        <span className="block truncate text-body font-semibold">{t.title}</span>
+                        <span className="block truncate text-micro opacity-70">
                           {t.messageCount} message{t.messageCount === 1 ? "" : "s"}
                         </span>
                       </span>
@@ -2728,17 +2950,17 @@ function PortalClientWorkspace() {
                     </button>
                   ))}
                   {(threads ?? []).length === 0 && (
-                    <p className="px-3 py-4 text-[11.5px] text-muted-foreground">No conversations yet.</p>
+                    <p className="px-3 py-4 text-meta text-muted-foreground">No conversations yet.</p>
                   )}
                 </div>
               </CardShell>
 
-              <CardShell className="flex min-h-[420px] flex-col p-0">
+              <CardShell className="flex min-h-[420px] min-w-0 flex-col p-0">
                 <div className="border-b border-border/60 px-4 py-3">
-                  <p className="font-heading text-[13.5px] font-semibold">
+                  <p className="font-heading text-body-lg font-semibold">
                     {(threads ?? []).find((t) => t.threadKey === activeThread)?.title ?? "Conversation"}
                   </p>
-                  <p className="text-[11px] text-muted-foreground">
+                  <p className="text-meta text-muted-foreground">
                     Your agency replies here — you will be notified when a new message arrives.
                   </p>
                 </div>
@@ -2759,7 +2981,7 @@ function PortalClientWorkspace() {
                     <div className="flex flex-col gap-3">
                       {threadMessages.length >= 50 && (
                         <div className="flex justify-center">
-                          <Btn variant="outline" className="px-3 py-1 text-[11px]" onClick={loadOlder} disabled={loadingOlder}>
+                          <Btn variant="outline" className="px-3 py-1 text-meta" onClick={loadOlder} disabled={loadingOlder}>
                             {loadingOlder ? "Loading…" : "Load older messages"}
                           </Btn>
                         </div>
@@ -2776,19 +2998,19 @@ function PortalClientWorkspace() {
                             >
                               <p
                                 className={cn(
-                                  "text-[10.5px] font-semibold",
+                                  "text-micro font-semibold",
                                   isClient ? "text-white/80" : "text-muted-foreground"
                                 )}
                               >
                                 {isClient ? "You" : m.authorName || "Agency"} · {timeAgo(m.createdAt)}
                               </p>
-                              <p className="mt-0.5 whitespace-pre-wrap text-[13px]">{m.content}</p>
+                              <p className="mt-0.5 whitespace-pre-wrap text-body-lg">{m.content}</p>
                               {m.attachmentUrl && (
                                 <a
                                   href={m.attachmentUrl}
                                   target="_blank"
                                   rel="noopener noreferrer"
-                                  className="mt-1 inline-flex items-center gap-1 text-[11px] underline"
+                                  className="mt-1 inline-flex items-center gap-1 text-meta underline"
                                 >
                                   <Download className="size-3" /> Attachment
                                 </a>
@@ -2803,8 +3025,8 @@ function PortalClientWorkspace() {
                 </div>
 
                 <div className="border-t border-border/60 px-4 py-3">
-                  <div className="flex gap-2">
-                    <Input
+                  <div className="flex items-end gap-2">
+                    <Textarea
                       value={replyText}
                       onChange={(e) => setReplyText(e.target.value)}
                       onKeyDown={(e) => {
@@ -2813,21 +3035,23 @@ function PortalClientWorkspace() {
                           sendReply();
                         }
                       }}
+                      rows={2}
                       placeholder="Write a message…"
                       disabled={sending}
-                      className="flex-1"
+                      className="min-h-11 flex-1 resize-none"
                     />
                     <Btn
                       variant="primary"
                       onClick={sendReply}
-                      className={cn("shrink-0", (sending || !replyText.trim()) && "pointer-events-none opacity-60")}
+                      className={cn("min-h-11 shrink-0", (sending || !replyText.trim()) && "pointer-events-none opacity-60")}
                     >
                       <Send className="size-4" />
                       {sending ? "Sending…" : "Send"}
                     </Btn>
                   </div>
+                  <p className="mt-1 text-micro text-muted-foreground">Enter to send · Shift + Enter for a new line</p>
                   {messagesError && messages && (
-                    <p className="mt-2 text-[11.5px] text-rose-500">{messagesError}</p>
+                    <p className="mt-2 text-meta text-rose-500">{messagesError}</p>
                   )}
                 </div>
               </CardShell>
@@ -2837,8 +3061,8 @@ function PortalClientWorkspace() {
             <div className="mt-4">
               <CardShell className="flex flex-wrap items-center justify-between gap-3">
                 <div className="min-w-0">
-                  <p className="text-[13px] font-semibold">Telegram alerts</p>
-                  <p className="text-[11.5px] text-muted-foreground">
+                  <p className="text-body-lg font-semibold">Telegram alerts</p>
+                  <p className="text-meta text-muted-foreground">
                     {!tg
                       ? "Checking…"
                       : !tg.enabled
@@ -2853,11 +3077,11 @@ function PortalClientWorkspace() {
                 {tg?.enabled && (
                   <div className="flex shrink-0 gap-2">
                     {tg.linked ? (
-                      <Btn variant="outline" className="px-3 py-1.5 text-[12px]" disabled={tgBusy} onClick={disconnectTelegram}>
+                      <Btn variant="outline" className="px-3 py-1.5 text-meta" disabled={tgBusy} onClick={disconnectTelegram}>
                         {tgBusy ? "Working…" : "Disconnect"}
                       </Btn>
                     ) : (
-                      <Btn variant="primary" className="px-3 py-1.5 text-[12px]" disabled={tgBusy} onClick={connectTelegram}>
+                      <Btn variant="primary" className="px-3 py-1.5 text-meta" disabled={tgBusy} onClick={connectTelegram}>
                         <Send className="size-3.5" />
                         {tgBusy ? "Working…" : tg.pendingCode ? "Open Telegram" : "Connect Telegram"}
                       </Btn>
@@ -2877,24 +3101,29 @@ function PortalClientWorkspace() {
               <StatusBadge status={openProject.status} />
               <BillingBadge billingType={openProject.billingType} />
               {openProject.healthStatus && <StatusBadge status={openProject.healthStatus} />}
-              <span className="text-[11.5px] text-muted-foreground">
+              <span className="text-meta text-muted-foreground">
                 {formatDate(openProject.startDate)} → {formatDate(openProject.targetEndDate)}
               </span>
-              <span className="text-[11.5px] text-muted-foreground">
+              <span className="text-meta text-muted-foreground">
                 {openProject.tasks.length} visible tasks
               </span>
             </div>
 
             <div>
               <div className="mb-1.5 flex items-center justify-between">
-                <p className="text-[12px] font-semibold text-muted-foreground">Overall progress</p>
-                <p className="text-[12px] font-bold tabular-nums">{openProject.progress}%</p>
+                <p className="text-meta font-semibold text-muted-foreground">Overall progress</p>
+                <p className="text-meta font-bold tabular-nums">{openProject.progress}%</p>
               </div>
               <ProgressBar progress={openProject.progress} />
+              <p className="mt-1 text-meta text-muted-foreground">
+                {openProject.tasks.filter((t) => t.status === "DONE" || t.status === "COMPLETED").length} of {openProject.tasks.length} tasks done
+                {" · "}
+                {openProject.milestones.filter((m) => m.status === "COMPLETED" || m.status === "DONE").length} of {openProject.milestones.length} milestone{openProject.milestones.length === 1 ? "" : "s"} complete
+              </p>
             </div>
 
             <div>
-              <p className="mb-2 text-[12.5px] font-semibold">Your team</p>
+              <p className="mb-2 text-body font-semibold">Your team</p>
               <div className="grid gap-2 sm:grid-cols-2">
                 {[
                   ...(openProject.assignedPm
@@ -2907,9 +3136,9 @@ function PortalClientWorkspace() {
                   <div key={m.role} className="flex items-center gap-2.5 rounded-xl border border-border/60 bg-muted/30 px-3 py-2">
                     <Avatar name={m.name} size="size-8" />
                     <div className="min-w-0 flex-1">
-                      <p className="truncate text-[12.5px] font-semibold">{m.name}</p>
-                      <p className="text-[10.5px] text-muted-foreground">{m.role}</p>
-                      {m.phone && <p className="truncate text-[10.5px] tabular-nums text-muted-foreground">{m.phone}</p>}
+                      <p className="truncate text-body font-semibold">{m.name}</p>
+                      <p className="text-micro text-muted-foreground">{m.role}</p>
+                      {m.phone && <p className="truncate text-micro tabular-nums text-muted-foreground">{m.phone}</p>}
                     </div>
                     {m.phone && (
                       <a
@@ -2930,15 +3159,15 @@ function PortalClientWorkspace() {
                   </div>
                 ))}
                 {!openProject.assignedPm && !openProject.client?.accountOwner && (
-                  <p className="text-[12px] text-muted-foreground">No team assigned yet.</p>
+                  <p className="text-meta text-muted-foreground">No team assigned yet.</p>
                 )}
               </div>
             </div>
 
             <div>
-              <p className="mb-2 text-[12.5px] font-semibold">Tasks ({openProject.tasks.length})</p>
+              <p className="mb-2 text-body font-semibold">Tasks ({openProject.tasks.length})</p>
               {openProject.tasks.length === 0 ? (
-                <p className="text-[12px] text-muted-foreground">No tasks shared with you yet.</p>
+                <p className="text-meta text-muted-foreground">No tasks shared with you yet.</p>
               ) : (
                 <div className="flex flex-col gap-4">
                   {[
@@ -2948,7 +3177,7 @@ function PortalClientWorkspace() {
                     .filter((g) => g.list.length > 0)
                     .map((g) => (
                       <div key={g.label}>
-                        <p className="mb-1.5 text-[11px] font-bold uppercase tracking-wider text-muted-foreground">
+                        <p className="mb-1.5 text-meta font-bold uppercase tracking-wider text-muted-foreground">
                           {g.label} ({g.list.length})
                         </p>
                         <div className="flex flex-col gap-2">
@@ -2964,12 +3193,12 @@ function PortalClientWorkspace() {
                                 ) : (
                                   <Circle className="size-4 shrink-0 text-muted-foreground/60" />
                                 )}
-                                <p className={cn("flex-1 text-[12.5px]", done && "text-muted-foreground line-through")}>{t.title}</p>
+                                <p className={cn("flex-1 text-body", done && "text-muted-foreground line-through")}>{t.title}</p>
                                 {t.assignedTo && (
-                                  <span className="hidden text-[10.5px] text-muted-foreground sm:block">{t.assignedTo.name}</span>
+                                  <span className="hidden text-micro text-muted-foreground sm:block">{t.assignedTo.name}</span>
                                 )}
                                 {t.dueDate && (
-                                  <span className={cn("text-[11px] tabular-nums", overdue ? "font-semibold text-rose-500" : "text-muted-foreground")}>
+                                  <span className={cn("text-meta tabular-nums", overdue ? "font-semibold text-rose-500" : "text-muted-foreground")}>
                                     {overdue ? `Overdue ${formatDate(t.dueDate)}` : formatDate(t.dueDate)}
                                   </span>
                                 )}
@@ -2985,27 +3214,27 @@ function PortalClientWorkspace() {
             </div>
 
             <div>
-              <p className="mb-2 text-[12.5px] font-semibold">Description</p>
-              <p className="text-[12.5px] text-muted-foreground">
+              <p className="mb-2 text-body font-semibold">Description</p>
+              <p className="text-body text-muted-foreground">
                 {openProject.description || "No description provided."}
               </p>
             </div>
 
             <div>
-              <p className="mb-2 text-[12.5px] font-semibold">
+              <p className="mb-2 text-body font-semibold">
                 Reports &amp; updates ({openProject.updates?.length ?? 0})
               </p>
-              {reportError && <p className="mb-1.5 text-[11px] text-rose-500">{reportError}</p>}
+              {reportError && <p className="mb-1.5 text-meta text-rose-500">{reportError}</p>}
               {!openProject.updates || openProject.updates.length === 0 ? (
-                <p className="text-[12px] text-muted-foreground">No reports shared with you yet.</p>
+                <p className="text-meta text-muted-foreground">No reports shared with you yet.</p>
               ) : (
                 <div className="flex flex-col gap-2">
                   {openProject.updates.map((r) => (
                     <div key={r.id} className="rounded-xl border border-border/60 bg-muted/30 px-3 py-2.5">
                       <div className="flex items-start justify-between gap-2">
                         <div className="min-w-0">
-                          <p className="truncate text-[12.5px] font-medium">{r.title}</p>
-                          <p className="text-[10.5px] text-muted-foreground">
+                          <p className="truncate text-body font-medium">{r.title}</p>
+                          <p className="text-micro text-muted-foreground">
                             {formatDate(r.periodStart)} → {formatDate(r.periodEnd)} ·{" "}
                             {Array.isArray(r.completed) ? r.completed.length : 0} completed ·{" "}
                             {Array.isArray(r.pending) ? r.pending.length : 0} pending
@@ -3014,13 +3243,13 @@ function PortalClientWorkspace() {
                         <button
                           onClick={() => downloadReport(r, openProject.name)}
                           disabled={reportBusy === r.id}
-                          className="inline-flex shrink-0 items-center gap-1 rounded-lg border border-border px-2 py-1 text-[11px] font-semibold text-foreground transition-colors hover:border-primary/40 hover:bg-primary/5 disabled:opacity-50"
+                          className="inline-flex shrink-0 items-center gap-1 rounded-lg border border-border px-2 py-1 text-meta font-semibold text-foreground transition-colors hover:border-primary/40 hover:bg-primary/5 disabled:opacity-50"
                         >
                           <Download className="size-3.5" />
                           {reportBusy === r.id ? "…" : "PDF"}
                         </button>
                       </div>
-                      {r.note && <p className="mt-1.5 line-clamp-2 text-[11px] text-muted-foreground">{r.note}</p>}
+                      {r.note && <p className="mt-1.5 line-clamp-2 text-meta text-muted-foreground">{r.note}</p>}
                     </div>
                   ))}
                 </div>
@@ -3028,9 +3257,9 @@ function PortalClientWorkspace() {
             </div>
 
             <div>
-              <p className="mb-2 text-[12.5px] font-semibold">Milestones ({openProject.milestones.length})</p>
+              <p className="mb-2 text-body font-semibold">Milestones ({openProject.milestones.length})</p>
               {openProject.milestones.length === 0 ? (
-                <p className="text-[12px] text-muted-foreground">No milestones yet.</p>
+                <p className="text-meta text-muted-foreground">No milestones yet.</p>
               ) : (
                 <div className="flex flex-col gap-2">
                   {openProject.milestones.map((ms) => {
@@ -3042,8 +3271,8 @@ function PortalClientWorkspace() {
                         ) : (
                           <Circle className="size-4 shrink-0 text-muted-foreground/60" />
                         )}
-                        <p className={cn("flex-1 text-[12.5px]", done && "text-muted-foreground line-through")}>{ms.name}</p>
-                        <span className="text-[11px] text-muted-foreground">{formatDate(ms.dueDate)}</span>
+                        <p className={cn("flex-1 text-body", done && "text-muted-foreground line-through")}>{ms.name}</p>
+                        <span className="text-meta text-muted-foreground">{formatDate(ms.dueDate)}</span>
                         <StatusBadge status={ms.status} />
                       </div>
                     );
@@ -3053,23 +3282,23 @@ function PortalClientWorkspace() {
             </div>
 
             <div>
-              <p className="mb-2 text-[12.5px] font-semibold">Files ({openProject.files.length})</p>
-              {fileError && <p className="mb-1.5 text-[11px] text-rose-500">{fileError}</p>}
+              <p className="mb-2 text-body font-semibold">Files ({openProject.files.length})</p>
+              {fileError && <p className="mb-1.5 text-meta text-rose-500">{fileError}</p>}
               {openProject.files.length === 0 ? (
-                <p className="text-[12px] text-muted-foreground">No files uploaded yet.</p>
+                <p className="text-meta text-muted-foreground">No files uploaded yet.</p>
               ) : (
                 <div className="flex flex-col gap-2">
                   {openProject.files.map((f) => (
                     <div key={f.id} className="flex flex-wrap items-center gap-2.5 rounded-xl border border-border/60 bg-muted/30 px-3 py-2.5">
                       <FileText className="size-4 shrink-0 text-muted-foreground" />
                       <div className="min-w-0 flex-1">
-                        <p className="truncate text-[12.5px] font-medium">{f.fileName}</p>
-                        <p className="text-[11px] text-muted-foreground">{formatDate(f.uploadedAt)}</p>
+                        <p className="truncate text-body font-medium">{f.fileName}</p>
+                        <p className="text-meta text-muted-foreground">{formatDate(f.uploadedAt)}</p>
                       </div>
                       <StatusBadge status={f.approvalStatus} />
                       <button
                         onClick={() => downloadPortalFile(f.id, f.fileName)}
-                        className="inline-flex items-center gap-1 rounded-lg px-2 py-1 text-[11.5px] font-semibold text-primary transition-colors hover:bg-primary/10 dark:text-primary"
+                        className="inline-flex items-center gap-1 rounded-lg px-2 py-1 text-meta font-semibold text-primary transition-colors hover:bg-primary/10 dark:text-primary"
                       >
                         Download
                         <Download className="size-3.5" />
@@ -3083,7 +3312,7 @@ function PortalClientWorkspace() {
                               setRevisionNotes("");
                               setApprovalError(null);
                             }}
-                            className="rounded-lg bg-emerald-500/10 px-2.5 py-1 text-[11.5px] font-semibold text-emerald-600 transition-colors hover:bg-emerald-500/20 dark:text-emerald-300"
+                            className="rounded-lg bg-emerald-500/10 px-2.5 py-1 text-meta font-semibold text-emerald-600 transition-colors hover:bg-emerald-500/20 dark:text-emerald-300"
                           >
                             Approve
                           </button>
@@ -3094,7 +3323,7 @@ function PortalClientWorkspace() {
                               setRevisionNotes("");
                               setApprovalError(null);
                             }}
-                            className="rounded-lg bg-amber-500/10 px-2.5 py-1 text-[11.5px] font-semibold text-amber-600 transition-colors hover:bg-amber-500/20 dark:text-amber-300"
+                            className="rounded-lg bg-amber-500/10 px-2.5 py-1 text-meta font-semibold text-amber-600 transition-colors hover:bg-amber-500/20 dark:text-amber-300"
                           >
                             Request revision
                           </button>
@@ -3115,27 +3344,65 @@ function PortalClientWorkspace() {
             {openInvoice.status === "PAID" && openInvoice.balance <= 0 && (
               <div className="flex items-center gap-2 rounded-xl border border-emerald-500/30 bg-emerald-500/10 px-4 py-2.5">
                 <BadgeCheck className="size-4 shrink-0 text-emerald-500" />
-                <p className="text-[12.5px] font-bold text-emerald-600 dark:text-emerald-300">PAID IN FULL — thank you! Receipts for every payment are listed below.</p>
+                <p className="text-body font-bold text-emerald-600 dark:text-emerald-300">PAID IN FULL — thank you! Receipts for every payment are listed below.</p>
               </div>
             )}
             <div className="flex flex-wrap items-center gap-2">
               <StatusBadge status={openInvoice.status} />
               {openInvoice.project && (
-                <span className="text-[11.5px] text-muted-foreground">{openInvoice.project.name}</span>
+                <span className="text-meta text-muted-foreground">{openInvoice.project.name}</span>
               )}
-              <span className="text-[11.5px] text-muted-foreground">
+              <span className="text-meta text-muted-foreground">
                 Issued {formatDate(openInvoice.issueDate)} · Due {formatDate(openInvoice.dueDate)}
               </span>
               <div className="ml-auto">
-                <Btn variant="outline" onClick={doInvoicePdf} className={cn("px-2.5 py-1.5 text-[11.5px]", pdfBusy && "pointer-events-none opacity-60")}>
+                <Btn variant="outline" onClick={doInvoicePdf} className={cn("px-2.5 py-1.5 text-meta", pdfBusy && "pointer-events-none opacity-60")}>
                   <FileDown className="size-3.5" /> {pdfBusy ? "Exporting…" : "Download PDF"}
                 </Btn>
-                {pdfError && <p className="mt-1 text-right text-[11px] text-rose-500">{pdfError}</p>}
+                {pdfError && <p className="mt-1 text-right text-meta text-rose-500">{pdfError}</p>}
               </div>
             </div>
 
+            {(() => {
+              const contact = openInvoice.client.contacts?.[0];
+              const pd = billingBranding?.defaultPaymentDetails;
+              return (
+                <div className="grid gap-3 sm:grid-cols-2">
+                  <div className="rounded-xl border border-border/60 bg-muted/30 p-3">
+                    <p className="text-micro font-bold uppercase tracking-wider text-muted-foreground">Bill to</p>
+                    <p className="mt-1 text-body-lg font-semibold">{openInvoice.client.companyName}</p>
+                    {contact && (
+                      <p className="text-meta text-muted-foreground">
+                        {contact.name}
+                        {contact.roleTitle ? ` · ${contact.roleTitle}` : ""}
+                      </p>
+                    )}
+                    {contact?.email && <p className="truncate text-meta text-muted-foreground">{contact.email}</p>}
+                    {contact?.phone && <p className="text-meta tabular-nums text-muted-foreground">{contact.phone}</p>}
+                  </div>
+                  <div className="rounded-xl border border-border/60 bg-muted/30 p-3">
+                    <p className="text-micro font-bold uppercase tracking-wider text-muted-foreground">How to pay</p>
+                    {pd?.mobileWalletNumber ? (
+                      <>
+                        <p className="mt-1 text-body-lg font-semibold">
+                          {label(pd.method)} · <span className="tabular-nums">{pd.mobileWalletNumber}</span>
+                        </p>
+                        {Array.isArray(pd.mobileWalletProviders) && pd.mobileWalletProviders.length > 0 && (
+                          <p className="text-meta text-muted-foreground">
+                            {pd.mobileWalletProviders.map((m: string) => label(m)).join(" · ")}
+                          </p>
+                        )}
+                      </>
+                    ) : (
+                      <p className="mt-1 text-meta text-muted-foreground">Contact your agency for payment instructions.</p>
+                    )}
+                  </div>
+                </div>
+              );
+            })()}
+
             <div>
-              <p className="mb-2 text-[12.5px] font-semibold">Line items</p>
+              <p className="mb-2 text-body font-semibold">Line items</p>
               <div className="hidden sm:block">
                 <TableShell>
                   <table className="w-full">
@@ -3146,12 +3413,12 @@ function PortalClientWorkspace() {
                       <Th className="text-right">Amount</Th>
                     </THead>
                     <tbody>
-                      {openInvoice.lines.map((l, i) => (
-                        <Tr key={l.id} index={i}>
-                          <Td className="text-[12.5px]">{l.description}</Td>
-                          <Td className="text-right text-[12.5px] tabular-nums">{l.quantity}</Td>
-                          <Td className="text-right text-[12.5px] tabular-nums">{formatBDT(l.unitPrice)}</Td>
-                          <Td className="text-right text-[12.5px] font-semibold tabular-nums">{formatBDT(l.amount)}</Td>
+                      {openInvoice.lines.map((l) => (
+                        <Tr key={l.id}>
+                          <Td className="text-body">{l.description}</Td>
+                          <Td className="text-right text-body tabular-nums">{l.quantity}</Td>
+                          <Td className="text-right text-body tabular-nums">{formatBDT(l.unitPrice)}</Td>
+                          <Td className="text-right text-body font-semibold tabular-nums">{formatBDT(l.amount)}</Td>
                         </Tr>
                       ))}
                     </tbody>
@@ -3161,8 +3428,8 @@ function PortalClientWorkspace() {
               <div className="flex flex-col gap-2 sm:hidden">
                 {openInvoice.lines.map((l) => (
                   <div key={l.id} className="rounded-xl border border-border/60 px-3 py-2">
-                    <p className="text-[12.5px] font-medium">{l.description}</p>
-                    <div className="mt-1 flex items-center justify-between text-[11.5px] text-muted-foreground">
+                    <p className="text-body font-medium">{l.description}</p>
+                    <div className="mt-1 flex items-center justify-between text-meta text-muted-foreground">
                       <span className="tabular-nums">
                         {l.quantity} × {formatBDT(l.unitPrice)}
                       </span>
@@ -3174,9 +3441,9 @@ function PortalClientWorkspace() {
             </div>
 
             <div>
-              <p className="mb-2 text-[12.5px] font-semibold">Payments & receipts ({openInvoice.payments.length})</p>
+              <p className="mb-2 text-body font-semibold">Payments & receipts ({openInvoice.payments.length})</p>
               {openInvoice.payments.length === 0 ? (
-                <p className="text-[12px] text-muted-foreground">No payments received yet.</p>
+                <p className="text-meta text-muted-foreground">No payments received yet.</p>
               ) : (
                 <div className="flex flex-col gap-2">
                   {openInvoice.payments.map((p, idx) => {
@@ -3185,11 +3452,11 @@ function PortalClientWorkspace() {
                     <div key={p.id} className="flex items-center gap-2.5 rounded-xl border border-border/60 bg-muted/30 px-3 py-2">
                       <CheckCircle2 className={cn("size-4 shrink-0", isRefund ? "text-amber-500" : "text-emerald-500")} />
                       <div className="min-w-0 flex-1">
-                        <p className="text-[12.5px] font-medium tabular-nums">
+                        <p className="text-body font-medium tabular-nums">
                           {isRefund ? "− " : ""}{formatBDT(p.amount)}{" "}
-                          <span className="font-mono text-[10.5px] font-normal text-muted-foreground">#{p.receiptNo}</span>
+                          <span className="font-mono text-micro font-normal text-muted-foreground">#{p.receiptNo}</span>
                         </p>
-                        <p className="text-[11px] text-muted-foreground">
+                        <p className="text-meta text-muted-foreground">
                           {isRefund ? "Refund" : label(p.paymentMethod)} · {formatDate(p.paymentDate)}
                         </p>
                       </div>
@@ -3197,7 +3464,7 @@ function PortalClientWorkspace() {
                         <button
                           onClick={() => void doReceiptPdf(p, idx)}
                           disabled={pdfBusy}
-                          className="flex shrink-0 items-center gap-1 rounded-lg px-2 py-1.5 text-[11px] font-bold text-primary transition-colors hover:bg-primary/10 disabled:opacity-50"
+                          className="flex shrink-0 items-center gap-1 rounded-lg px-2 py-1.5 text-meta font-bold text-primary transition-colors hover:bg-primary/10 disabled:opacity-50"
                           title="Download payment receipt"
                         >
                           <Download className="size-3.5" /> Receipt
@@ -3212,22 +3479,22 @@ function PortalClientWorkspace() {
 
             {openInvoice.installments.length > 0 && (
               <div>
-                <p className="mb-2 text-[12.5px] font-semibold">Payment plan ({openInvoice.installments.length})</p>
+                <p className="mb-2 text-body font-semibold">Payment plan ({openInvoice.installments.length})</p>
                 <div className="flex flex-col gap-2">
                   {openInvoice.installments.map((s) => (
                     <div key={s.sequence} className={cn("flex items-center justify-between gap-2 rounded-xl border px-3 py-2", s.status === "PAID" ? "border-emerald-500/30 bg-emerald-500/5" : "border-border/60")}>
                       <div className="flex items-center gap-2.5">
-                        <span className={cn("flex size-6 items-center justify-center rounded-full text-[10px] font-bold", s.status === "PAID" ? "bg-emerald-500 text-white" : "bg-muted text-muted-foreground")}>{s.sequence}</span>
-                        <p className="text-[12px] font-medium">Due {formatDate(s.dueDate)} <span className="text-[10.5px] font-normal text-muted-foreground">· {s.status} · {formatBDT(s.paidAmount)} paid</span></p>
+                        <span className={cn("flex size-6 items-center justify-center rounded-full text-micro font-bold", s.status === "PAID" ? "bg-emerald-500 text-white" : "bg-muted text-muted-foreground")}>{s.sequence}</span>
+                        <p className="text-meta font-medium">Due {formatDate(s.dueDate)} <span className="text-micro font-normal text-muted-foreground">· {s.status} · {formatBDT(s.paidAmount)} paid</span></p>
                       </div>
-                      <p className="text-[12.5px] font-bold tabular-nums">{formatBDT(s.amount)}</p>
+                      <p className="text-body font-bold tabular-nums">{formatBDT(s.amount)}</p>
                     </div>
                   ))}
                 </div>
               </div>
             )}
 
-            <div className="flex flex-col gap-1.5 rounded-xl bg-muted/40 px-4 py-3 text-[12.5px]">
+            <div className="flex flex-col gap-1.5 rounded-xl bg-muted/40 px-4 py-3 text-body">
               {(() => {
                 const t = invoiceTotals({
                   lineItems: openInvoice.lines,
@@ -3247,15 +3514,32 @@ function PortalClientWorkspace() {
                     <div className="flex justify-between"><span className="text-muted-foreground">Paid</span><span className="font-medium tabular-nums text-emerald-500">{formatBDT(t.paid)}</span></div>
                     <div className="flex items-center justify-between">
                       <p className="font-semibold text-muted-foreground">Balance due</p>
-                      <p className={cn("font-heading text-[16px] font-bold tabular-nums", t.balance > 0 ? "text-amber-500" : "text-emerald-500")}>
+                      <p className={cn("font-heading text-section font-bold tabular-nums", t.balance > 0 ? "text-amber-500" : "text-emerald-500")}>
                         {formatBDT(t.balance)}
                       </p>
                     </div>
-                    <p className="text-[11px] italic leading-relaxed text-muted-foreground">In words: {numberToWords(t.grand, openInvoice.currency)}</p>
+                    <p className="text-meta italic leading-relaxed text-muted-foreground">In words: {numberToWords(t.grand, openInvoice.currency)}</p>
                   </>
                 );
               })()}
             </div>
+
+            {(openInvoice.notes || openInvoice.terms) && (
+              <div className="grid gap-3 sm:grid-cols-2">
+                {openInvoice.notes && (
+                  <div className="rounded-xl border border-border/60 p-3">
+                    <p className="text-micro font-bold uppercase tracking-wider text-muted-foreground">Notes</p>
+                    <p className="mt-1 whitespace-pre-wrap text-meta leading-relaxed text-muted-foreground">{openInvoice.notes}</p>
+                  </div>
+                )}
+                {openInvoice.terms && (
+                  <div className="rounded-xl border border-border/60 p-3">
+                    <p className="text-micro font-bold uppercase tracking-wider text-muted-foreground">Terms</p>
+                    <p className="mt-1 whitespace-pre-wrap text-meta leading-relaxed text-muted-foreground">{openInvoice.terms}</p>
+                  </div>
+                )}
+              </div>
+            )}
           </div>
         )}
       </Modal>
@@ -3265,13 +3549,13 @@ function PortalClientWorkspace() {
           <div className="flex flex-col gap-4">
             <div className="flex items-center gap-2.5 rounded-xl border border-border/60 bg-muted/30 px-3 py-2.5">
               <FileText className="size-4 shrink-0 text-muted-foreground" />
-              <p className="truncate text-[13px] font-medium">{approvalFile.fileName}</p>
+              <p className="truncate text-body-lg font-medium">{approvalFile.fileName}</p>
             </div>
             <div className="grid grid-cols-2 gap-2">
               <button
                 onClick={() => setDecision("APPROVED")}
                 className={cn(
-                  "rounded-xl border px-3 py-2.5 text-[12.5px] font-semibold transition-all",
+                  "rounded-xl border px-3 py-2.5 text-body font-semibold transition-all",
                   decision === "APPROVED"
                     ? "border-emerald-500/40 bg-emerald-500/10 text-emerald-600 dark:text-emerald-300"
                     : "border-border bg-card text-muted-foreground hover:text-foreground"
@@ -3282,7 +3566,7 @@ function PortalClientWorkspace() {
               <button
                 onClick={() => setDecision("REVISION_REQUESTED")}
                 className={cn(
-                  "rounded-xl border px-3 py-2.5 text-[12.5px] font-semibold transition-all",
+                  "rounded-xl border px-3 py-2.5 text-body font-semibold transition-all",
                   decision === "REVISION_REQUESTED"
                     ? "border-amber-500/40 bg-amber-500/10 text-amber-600 dark:text-amber-300"
                     : "border-border bg-card text-muted-foreground hover:text-foreground"
@@ -3301,7 +3585,7 @@ function PortalClientWorkspace() {
               </Field>
             )}
             {approvalError && (
-              <p className="rounded-xl border border-rose-500/30 bg-rose-500/10 px-3 py-2 text-[12px] text-rose-600 dark:text-rose-300">
+              <p className="rounded-xl border border-rose-500/30 bg-rose-500/10 px-3 py-2 text-meta text-rose-600 dark:text-rose-300">
                 {approvalError}
               </p>
             )}
@@ -3324,7 +3608,7 @@ function PortalClientWorkspace() {
 
       <Modal open={pwOpen} onClose={() => { setPwOpen(false); setPwError(null); setPwDone(false); }} title="Change password">
         <div className="flex flex-col gap-3">
-          <p className="text-[11.5px] text-muted-foreground">
+          <p className="text-meta text-muted-foreground">
             Changing your password signs out every other device. This browser stays signed in.
           </p>
           <Field label="Current password">
@@ -3337,12 +3621,12 @@ function PortalClientWorkspace() {
             <Input type="password" value={pwConfirm} onChange={(e) => setPwConfirm(e.target.value)} />
           </Field>
           {pwError && (
-            <p className="rounded-xl border border-rose-500/30 bg-rose-500/10 px-3 py-2 text-[12px] text-rose-600 dark:text-rose-300">
+            <p className="rounded-xl border border-rose-500/30 bg-rose-500/10 px-3 py-2 text-meta text-rose-600 dark:text-rose-300">
               {pwError}
             </p>
           )}
           {pwDone && (
-            <p className="rounded-xl border border-emerald-500/30 bg-emerald-500/10 px-3 py-2 text-[12px] text-emerald-600 dark:text-emerald-300">
+            <p className="rounded-xl border border-emerald-500/30 bg-emerald-500/10 px-3 py-2 text-meta text-emerald-600 dark:text-emerald-300">
               Password updated.
             </p>
           )}
@@ -3359,6 +3643,16 @@ function PortalClientWorkspace() {
           </div>
         </div>
       </Modal>
+
+      {toast && (
+        <div
+          role="status"
+          aria-live="polite"
+          className="fixed inset-x-4 bottom-5 z-[70] mx-auto w-fit max-w-[calc(100vw-2rem)] rounded-xl border border-border bg-foreground px-4 py-2.5 text-meta font-semibold text-background shadow-xl"
+        >
+          {toast}
+        </div>
+      )}
     </div>
   );
 }
