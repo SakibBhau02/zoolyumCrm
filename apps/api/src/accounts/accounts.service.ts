@@ -3,6 +3,7 @@ import { BillingCycleType, ClientCategory, HealthLevel, Vertical } from "@prisma
 import { PrismaService } from "../prisma/prisma.service";
 import { CacheService } from "../cache/cache.service";
 import { ScoringService } from "../scoring/scoring.service";
+import { NotificationsService } from "../notifications/notifications.service";
 import { isReceivable, invoiceTotals } from "../capital/finance-kernel";
 import { summariseDollarSales } from "../common/dollar-purchases";
 import { mediaDir, removeOptimizedImage, uploadFilename } from "../common/image-pipeline";
@@ -106,7 +107,8 @@ export class AccountsService {
   constructor(
     private readonly prisma: PrismaService,
     private readonly cache: CacheService,
-    private readonly scoring: ScoringService
+    private readonly scoring: ScoringService,
+    private readonly notifications: NotificationsService
   ) {}
 
   // ── Health engine ───────────────────────────────────────────────────────
@@ -618,6 +620,17 @@ export class AccountsService {
       },
     });
     await this.recomputeHealth(client.id);
+    if (client.accountOwnerId) {
+      await this.notifications
+        .create(
+          client.accountOwnerId,
+          "CLIENT_ASSIGNED",
+          "New client assigned to you",
+          `${client.companyName} has been added to your accounts.`,
+          `/accounts/clients/${client.id}`
+        )
+        .catch(() => null);
+    }
     await this.invalidateClients();
     return this.detail(client.id);
   }
@@ -713,6 +726,18 @@ export class AccountsService {
       }
     });
     await this.recomputeHealth(id);
+    if (ownerValue && ownerValue !== client.accountOwnerId) {
+      const name = body.companyName?.trim() || client.companyName;
+      await this.notifications
+        .create(
+          ownerValue,
+          "CLIENT_ASSIGNED",
+          "Client assigned to you",
+          `You are now the account owner for ${name}.`,
+          `/accounts/clients/${id}`
+        )
+        .catch(() => null);
+    }
     await this.invalidateClients();
     return this.detail(id);
   }

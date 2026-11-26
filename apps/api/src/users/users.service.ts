@@ -29,8 +29,12 @@ export class UsersService {
           email: includeEmail,
           isActive: true,
           createdAt: true,
+          // The Control → Users table renders a per-row role dropdown bound to
+          // roleId. Without it React fell back to `value=""`, so every row drew
+          // the first role in the list (Owner) even though the DB was right.
+          roleId: true,
           role: { select: { id: true, name: true } },
-          employee: { select: { id: true, roleTitle: true, employmentStatus: true } },
+          employee: { select: { id: true, name: true, roleTitle: true, employmentStatus: true } },
         },
         orderBy: { createdAt: "asc" },
       });

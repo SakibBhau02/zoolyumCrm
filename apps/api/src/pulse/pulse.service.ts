@@ -961,24 +961,34 @@ export class PulseService {
    */
   private async notifyMeetingInvitees(
     lead: { id: string; name: string },
-    meeting: { title: string; scheduledAt: Date },
+    meeting: { title: string; scheduledAt: Date; durationMins?: number | null; location?: string | null; meetingLink?: string | null },
     employeeIds: string[],
-    actorId?: string
+    actorId?: string,
+    mode: "invite" | "rescheduled" | "cancelled" = "invite"
   ) {
     if (!employeeIds.length) return;
     const employees = await this.prisma.employee.findMany({
       where: { id: { in: employeeIds } },
       select: { id: true, user: { select: { id: true } } },
     });
-    const when = meeting.scheduledAt.toLocaleDateString("en-GB", { day: "numeric", month: "short" });
+    const when = new Date(meeting.scheduledAt).toLocaleString("en-GB", {
+      weekday: "short",
+      day: "numeric",
+      month: "short",
+      hour: "2-digit",
+      minute: "2-digit",
+    });
+    const type = mode === "cancelled" ? "MEETING_CANCELLED" : "MEETING_INVITE";
+    const title =
+      mode === "cancelled" ? "Meeting cancelled" : mode === "rescheduled" ? "Meeting rescheduled" : "You're invited to a meeting";
     for (const e of employees) {
       const userId = e.user?.id;
       if (!userId || userId === actorId) continue;
       try {
         await this.notifications.create(
           userId,
-          "MEETING_INVITE",
-          "You're invited to a meeting",
+          type,
+          title,
           `${meeting.title} with ${lead.name} — ${when}.`,
           `/pulse?lead=${lead.id}`
         );
@@ -1020,7 +1030,12 @@ export class PulseService {
 
     const scheduled = new Date(dto.scheduledAt);
     const invited = await this.syncMeetingAttendees(meeting.id, dto.attendees);
-    await this.notifyMeetingInvitees(lead, { title: meeting.title, scheduledAt: scheduled }, invited, createdById);
+    await this.notifyMeetingInvitees(
+      lead,
+      { title: meeting.title, scheduledAt: scheduled, durationMins: meeting.durationMins, location: meeting.location, meetingLink: meeting.meetingLink },
+      invited,
+      createdById
+    );
     await this.prisma.lead.update({ where: { id }, data: { lastContactedAt: new Date() } });
     await this.recomputeNextAction(id);
     const createdTask = await this.createActionTask(lead, {
@@ -1037,7 +1052,7 @@ export class PulseService {
           lead.assignedToId,
           "MEETING_SCHEDULED",
           "Meeting scheduled",
-          `"${meeting.title}" with ${lead.name} — ${scheduled.toLocaleDateString("en-GB", { day: "numeric", month: "short" })}.`,
+          `"${meeting.title}" with ${lead.name} — ${scheduled.toLocaleString("en-GB", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" })}.`,
           `/pulse?lead=${lead.id}`
         );
       } catch {}
@@ -1080,7 +1095,19 @@ export class PulseService {
       if (notifyIds.length) {
         const owner = await this.prisma.lead.findUnique({ where: { id: leadId }, select: { id: true, name: true } });
         if (owner) {
-          await this.notifyMeetingInvitees(owner, { title: updated.title, scheduledAt: updated.scheduledAt }, notifyIds);
+          await this.notifyMeetingInvitees(
+            owner,
+            {
+              title: updated.title,
+              scheduledAt: updated.scheduledAt,
+              durationMins: updated.durationMins,
+              location: updated.location,
+              meetingLink: updated.meetingLink,
+            },
+            notifyIds,
+            undefined,
+            dto.scheduledAt ? "rescheduled" : "invite"
+          );
         }
       }
     }
@@ -1112,7 +1139,20 @@ export class PulseService {
   async removeMeeting(leadId: string, meetingId: string) {
     const meeting = await this.prisma.leadMeeting.findFirst({ where: { id: meetingId, leadId } });
     if (!meeting) throw new NotFoundException("Meeting not found");
+    const [lead, attendees] = await Promise.all([
+      this.prisma.lead.findUnique({ where: { id: leadId }, select: { id: true, name: true } }),
+      this.prisma.leadMeetingAttendee.findMany({ where: { meetingId }, select: { employeeId: true } }),
+    ]);
     await this.prisma.leadMeeting.delete({ where: { id: meetingId } });
+    if (lead && attendees.length) {
+      await this.notifyMeetingInvitees(
+        lead,
+        { title: meeting.title, scheduledAt: meeting.scheduledAt, durationMins: meeting.durationMins, location: meeting.location, meetingLink: meeting.meetingLink },
+        attendees.map((a) => a.employeeId),
+        undefined,
+        "cancelled"
+      ).catch(() => null);
+    }
     await this.recomputeNextAction(leadId);
     await this.invalidateSummary();
     return { deleted: true };

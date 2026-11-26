@@ -1,5 +1,6 @@
 import { Injectable, NotFoundException, ForbiddenException, BadRequestException } from "@nestjs/common";
 import { Priority, TaskStatus } from "@prisma/client";
+import { syncDeliverableStatus } from "../flow/deliverable-status";
 import { Cron } from "@nestjs/schedule";
 import { PrismaService } from "../prisma/prisma.service";
 import { NotificationsService } from "../notifications/notifications.service";
@@ -341,6 +342,23 @@ export class TasksService {
   }
 
   /**
+   * Recompute every deliverable touched by a bulk task action. One DB round-trip
+   * per deliverable, not per task: a 200-card "Done" still resolves each
+   * commitment exactly once.
+   */
+  private async syncDeliverablesOf(
+    ids: string[],
+    tasks: { id: string; deliverableId: string | null }[]
+  ) {
+    const deliverableIds = new Set(
+      ids.map((id) => tasks.find((t) => t.id === id)?.deliverableId).filter(Boolean)
+    );
+    for (const deliverableId of deliverableIds) {
+      await syncDeliverableStatus(this.prisma, deliverableId as string);
+    }
+  }
+
+  /**
    * Every subtask below `rootId`, breadth-first. `Task.parentTaskId` has no
    * self-relation in Prisma, so nothing cascades at the DB level — deleting a
    * parent used to leave its children alive but unreachable (the list always
@@ -547,6 +565,7 @@ export class TasksService {
         // after a bulk move, so a 40-card "Done" showed 0%).
         const affectedProjects = [...new Set(allowed.map((id) => tasks.find((t) => t.id === id)?.projectId).filter(Boolean))] as string[];
         await Promise.all(affectedProjects.map((pid) => this.rescoreProject(pid)));
+        await this.syncDeliverablesOf(allowed, tasks);
         break;
       }
       case "assign": {
@@ -592,11 +611,13 @@ export class TasksService {
       case "archive": {
         const res = await this.prisma.task.updateMany({ where: { id: { in: allowed } }, data: { archivedAt: now } });
         count = res.count;
+        await this.syncDeliverablesOf(allowed, tasks);
         break;
       }
       case "unarchive": {
         const res = await this.prisma.task.updateMany({ where: { id: { in: allowed } }, data: { archivedAt: null } });
         count = res.count;
+        await this.syncDeliverablesOf(allowed, tasks);
         break;
       }
       case "delete": {
@@ -606,8 +627,14 @@ export class TasksService {
           allIds.add(id);
           (await this.descendantIds(id)).forEach((child) => allIds.add(child));
         }
+        const deliverableIds = allowed
+          .map((id) => tasks.find((t) => t.id === id)?.deliverableId)
+          .filter((id): id is string => !!id);
         const res = await this.prisma.task.deleteMany({ where: { id: { in: [...allIds] } } });
         count = res.count;
+        for (const deliverableId of new Set(deliverableIds)) {
+          await syncDeliverableStatus(this.prisma, deliverableId);
+        }
         break;
       }
       default:
@@ -1329,6 +1356,10 @@ export class TasksService {
       },
     });
     await this.notifyAssignee(body.assignedToId, task.id, task.title);
+    const extraAssignees = ((body.assignees ?? []) as any[])
+      .map((a) => a?.id)
+      .filter((id: any): id is string => typeof id === "string" && id !== body.assignedToId);
+    await this.notifyEmployees(extraAssignees, "TASK_ASSIGNED", "New Task Assigned", `"${task.title}" has been assigned to you.`, `/tasks?task=${task.id}`);
     void this.wa.notifyTaskAssigned(task.id).catch(() => {});
     await this.invalidateTasks();
     return task;
@@ -1463,6 +1494,31 @@ export class TasksService {
       await this.notifyAssignee(body.assignedToId, id, updated.title);
       void this.wa.notifyTaskAssigned(id).catch(() => {});
     }
+    // Extra assignees ("assignees" JSON) are equal participants: whoever was
+    // added in this edit gets the same assignment ping as the primary assignee.
+    if (body.assignees !== undefined) {
+      const prevIds = new Set((((existing.assignees ?? []) as any[]).map((a) => a?.id).filter(Boolean)) as string[]);
+      const added = (((updated.assignees ?? []) as any[]).map((a) => a?.id).filter(Boolean) as string[]).filter((empId) => !prevIds.has(empId));
+      await this.notifyEmployees(added, "TASK_ASSIGNED", "New Task Assigned", `"${updated.title}" has been assigned to you.`, `/tasks?task=${id}`);
+    }
+    if (updated.status === "DONE" && existing.status !== "DONE") {
+      await this.notifyEmployees(
+        [existing.reporterId, existing.assignedById].filter((v): v is string => !!v),
+        "TASK_COMPLETED",
+        "Task completed",
+        `"${updated.title}" was marked done.`,
+        `/tasks?task=${id}`
+      );
+    }
+    if (body.isBlocked === true && !existing.isBlocked) {
+      await this.notifyEmployees(
+        [existing.reporterId, existing.assignedById].filter((v): v is string => !!v),
+        "TASK_BLOCKED",
+        "Task blocked",
+        `"${updated.title}" was marked blocked${body.blockedReason ? `: ${String(body.blockedReason).slice(0, 160)}` : "."}`,
+        `/tasks?task=${id}`
+      );
+    }
     await this.applyAutomation({
       type: "status", taskId: id, title: updated.title, prev: existing.status, next: updated.status, actorName,
     });
@@ -1484,6 +1540,9 @@ export class TasksService {
       }
       await this.rescoreProject(updated.projectId);
     }
+    if (body.status !== undefined || body.archivedAt !== undefined) {
+      await syncDeliverableStatus(this.prisma, existing.deliverableId);
+    }
     await this.invalidateTasks();
     return updated;
   }
@@ -1496,6 +1555,7 @@ export class TasksService {
     const ids = [id, ...(await this.descendantIds(id))];
     const res = await this.prisma.task.deleteMany({ where: { id: { in: ids } } });
     if (!res.count) throw new NotFoundException("Task not found");
+    await syncDeliverableStatus(this.prisma, existing.deliverableId);
     await this.rescoreProject(existing.projectId);
     await this.invalidateTasks();
     return { ok: true, deleted: res.count };
@@ -1568,6 +1628,9 @@ export class TasksService {
     // the nightly reconcile.
     await this.rescoreProject(existing.projectId);
     if (t.projectId !== existing.projectId) await this.rescoreProject(t.projectId);
+    // A deliverable is only as done as its tasks: keep the committed status and
+    // completion date in step so reports and the project page agree.
+    await syncDeliverableStatus(this.prisma, existing.deliverableId);
     await this.invalidateTasks();
     return t;
   }
@@ -2095,6 +2158,20 @@ export class TasksService {
           await this.prisma.task.update({ where: { id: event.taskId }, data: { archivedAt: new Date() } });
           break;
       }
+    }
+  }
+
+  /** Notify several employees (deduped) — used for extra assignees and status pings. */
+  private async notifyEmployees(employeeIds: string[], type: string, title: string, message: string, link: string) {
+    const ids = [...new Set(employeeIds.filter(Boolean))];
+    if (!ids.length) return;
+    const employees = await this.prisma.employee.findMany({
+      where: { id: { in: ids } },
+      select: { user: { select: { id: true } } },
+    });
+    const userIds = [...new Set(employees.map((e) => e.user?.id).filter((v): v is string => !!v))];
+    for (const userId of userIds) {
+      await this.notifications.create(userId, type as any, title, message, link).catch(() => null);
     }
   }
 

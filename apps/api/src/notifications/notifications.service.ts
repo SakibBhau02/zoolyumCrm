@@ -17,6 +17,8 @@ const DEFAULT_PREF_TYPES = [
   "FOLLOWUP_SCHEDULED",
   "TASK_REMINDER",
   "TASK_ASSIGNED",
+  "TASK_COMPLETED",
+  "TASK_BLOCKED",
   "TASK_COMMENT",
   "TASK_MENTION",
   "TASK_OVERDUE",
@@ -25,9 +27,11 @@ const DEFAULT_PREF_TYPES = [
   "INVOICE_PAID",
   "INSTALLMENT_DUE",
   "CLIENT_MESSAGE",
+  "CLIENT_ASSIGNED",
   "OVERDUE_PAYMENT",
   "PROJECT_UPDATE",
   "PROJECT_ASSIGNED",
+  "MEETING_CANCELLED",
   "LEAVE_REQUEST",
   "LEAVE_STATUS",
   "REPORT_READY",
@@ -234,6 +238,21 @@ export class NotificationsService {
       return; // Telegram module not loaded — nothing to mirror to.
     }
     if (!sender) return;
+    if (!(await sender.autoEnabled("notifications"))) return;
+    // Type-level switches from Control → Telegram. These notifications are
+    // produced by the People automation service; before this, toggling them had
+    // no effect on Telegram delivery at all.
+    const channelSwitch =
+      n.type === "PAYROLL_REMINDER" ? "payrollReminder"
+        : n.type === "PEOPLE_DIGEST" ? "weeklyDigest"
+          : n.type === "ATTENDANCE_NUDGE" ? "attendanceNudge"
+            : n.type.startsWith("TASK_") ? "tasks"
+              : n.type.startsWith("MEETING_") || n.type.startsWith("FOLLOWUP_") ? "meetings"
+                : n.type.startsWith("PROJECT_") ? "projects"
+                  : n.type.startsWith("CLIENT_") || n.type === "NEW_LEAD" || n.type.startsWith("LEAD_") ? "clients"
+                    : n.type.startsWith("INVOICE_") || n.type.startsWith("PAYMENT_") || n.type === "OVERDUE_PAYMENT" || n.type === "INSTALLMENT_DUE" ? "finance"
+                      : null;
+    if (channelSwitch && !(await sender.autoEnabled(channelSwitch))) return;
 
     const pref = await this.prisma.notificationPreference.findUnique({
       where: { userId_type_channel: { userId: n.userId, type: n.type, channel: "TELEGRAM" } },
@@ -263,6 +282,9 @@ export class NotificationsService {
     }
 
     await sender.send({ chatId, kind: "notification", title: n.title, text, buttons });
+    // Optional group echo with a real @mention. Off by default; the owner turns
+    // it on in Control → Telegram → Automation.
+    await sender.notifyGroupMention(n.userId, n.title, n.message).catch(() => null);
   }
 
   /** Targeted notify: all active users whose role name matches (case-insensitive, partial). */
