@@ -21,6 +21,7 @@ artifacts/
 !apps/web/public/brand/*.png
 !apps/web/src/app/icon.png
 qa/*.json
+qa/*.mjs
 qa-*.log*
 qa-tunnel-url.txt
 *.pid

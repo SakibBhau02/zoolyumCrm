@@ -25,6 +25,7 @@ const webDir = path.join(root, "apps", "web");
 
 const args = process.argv.slice(2);
 const checkOnly = args.includes("--check");
+const prod = args.includes("--prod");
 const timeoutArg = args.indexOf("--timeout");
 const TIMEOUT_MS = (timeoutArg >= 0 ? Number(args[timeoutArg + 1]) : 120) * 1000;
 
@@ -161,6 +162,12 @@ for (const { label, port } of appPorts) {
  * `extraEnv` is passed only to the process that needs it: apps/api/.env holds
  * `PORT=4000`, and leaking that into Next.js makes `next dev` try to bind 4000
  * too (it inherited PORT and refused to start alongside the API).
+ *
+ * A child that dies is restarted after a short backoff instead of taking the
+ * whole dev session down. `next dev` crashes when its /api proxy cannot reach
+ * a rebuilding Nest process (Node 24 treats the unhandled rejection as fatal),
+ * and nest --watch itself restarts on every file save; without supervision the
+ * first hiccup used to kill both servers and leave the port half-bound.
  */
 function run(label, cwd, npmArgs, extraEnv = {}) {
   const child = spawn("npm", npmArgs, {
@@ -186,26 +193,38 @@ function run(label, cwd, npmArgs, extraEnv = {}) {
   pipe(child.stdout, process.stdout);
   pipe(child.stderr, process.stderr);
 
+  const startedAt = Date.now();
   child.on("exit", (code) => {
     process.stdout.write(`${label} exited with code ${code ?? 0}\n`);
-    exited += 1;
-    // Don't take the other server down with this one. A single crash (port
-    // already in use, a transient compile error) used to kill the sibling too,
-    // which made both look broken. Only stop when *everything* has exited.
-    if (exited >= 2) shutdown(code ?? 0);
+    children.delete(child);
+    if (shuttingDown) return;
+
+    // Fast crashes (port already taken, syntax error) get a longer pause so we
+    // do not spin; a long-lived process that died resets the backoff.
+    const lived = Date.now() - startedAt;
+    restarts[label] = lived < 10_000 ? (restarts[label] ?? 0) + 1 : 0;
+    const delay = Math.min(2000 + restarts[label] * 3000, 20000);
+    process.stdout.write(`[dev] ${label} stopped — restarting in ${(delay / 1000).toFixed(0)}s\n`);
+    const timer = setTimeout(() => {
+      timers.delete(timer);
+      if (!shuttingDown) run(label, cwd, npmArgs, extraEnv);
+    }, delay);
+    timers.add(timer);
   });
 
+  children.add(child);
   return child;
 }
 
-let exited = 0;
-
-const children = [];
+const children = new Set();
+const timers = new Set();
+const restarts = {};
 let shuttingDown = false;
 
 function shutdown(code = 0) {
   if (shuttingDown) return;
   shuttingDown = true;
+  for (const t of timers) clearTimeout(t);
   for (const c of children) {
     if (!c.pid) continue;
     if (process.platform === "win32") {
@@ -224,10 +243,14 @@ function shutdown(code = 0) {
 process.on("SIGINT", () => shutdown(0));
 process.on("SIGTERM", () => shutdown(0));
 
-children.push(run("[api]", apiDir, ["run", "start:dev"], env));
-children.push(
-  run("[web]", webDir, ["run", "dev"], {
-    // Next reads PORT too — pin it explicitly so the API's PORT never leaks in.
-    PORT: String(env.WEB_PORT ?? 3000),
-  })
-);
+/**
+ * Production mode (`node scripts/dev.mjs --prod`) runs the compiled output —
+ * `apps/api/dist/main.js` and `next start` — with the same supervision, so a
+ * demo/live share does not die on the first crash.
+ */
+run("[api]", apiDir, prod ? ["run", "start:prod"] : ["run", "start:dev"], prod ? { ...env, NODE_ENV: "production" } : env);
+run("[web]", webDir, prod ? ["run", "start"] : ["run", "dev"], {
+  // Next reads PORT too — pin it explicitly so the API's PORT never leaks in.
+  PORT: String(env.WEB_PORT ?? 3000),
+  ...(prod ? { NODE_ENV: "production" } : {}),
+});
