@@ -248,6 +248,102 @@ export class FlowShootService {
     }
   }
 
+  // ── automatic shoot ↔ deliverable coverage ────────────────────────────────
+  //
+  // A shoot day is a logistics event; a deliverable is a commitment. When a
+  // shoot is fixed, the deliverables that were planned to be shot around that
+  // date are linked automatically, so the deliverable carries its shoot day and
+  // the report can say "shot 14 Feb, delivered 18 Feb" without anyone retyping
+  // it. Manual picks always win; auto links are never allowed to delete them.
+
+  /**
+   * Deliverables whose planned shoot window contains a shoot, with capacity.
+   *
+   * A deliverable is a candidate when it still expects shooting
+   * (`plannedShootDays > 0`) and the shoot overlaps
+   * `[startDate .. publishAt ?? dueDate]`. A shoot with a campaign only covers
+   * that campaign's pieces. Cancelled shoots cover nothing.
+   *
+   * `plannedShootDays` is a cap: a 2-day film may only be covered by two shoot
+   * days, so three call-sheets in the same week do not all attach to it.
+   */
+  private matchesWindow(
+    d: { startDate: Date | null; dueDate: Date | null; publishAt: Date | null },
+    shoot: { shootDate: Date; endDate: Date | null }
+  ): boolean {
+    const start = shoot.shootDate;
+    const end = shoot.endDate ?? shoot.shootDate;
+    const lower = d.startDate ?? null;
+    const upper = d.publishAt ?? d.dueDate ?? null;
+    // Without a window there is nothing to infer from; leave it manual.
+    if (!lower && !upper) return false;
+    if (lower && end < lower) return false;
+    if (upper && start > upper) return false;
+    return true;
+  }
+
+  /**
+   * Rebuild every automatic link in a project, in one deterministic pass.
+   *
+   * Manual links (`auto = false`) always win and are never touched. Auto links
+   * are inferred from the call-sheet calendar: shoots are walked in date order,
+   * and each deliverable accepts at most `plannedShootDays` days (minus the
+   * manual days already booked). Rebuilding globally keeps the result stable
+   * regardless of which shoot or deliverable was edited last.
+   */
+  async resyncProjectAutoLinks(projectId: string): Promise<void> {
+    const [deliverables, shoots, manualRows] = await Promise.all([
+      this.prisma.projectDeliverable.findMany({
+        where: { projectId, plannedShootDays: { gt: 0 } },
+        select: {
+          id: true,
+          plannedShootDays: true,
+          campaignId: true,
+          startDate: true,
+          dueDate: true,
+          publishAt: true,
+        },
+      }),
+      this.prisma.shoot.findMany({
+        where: { projectId, status: { not: "CANCELLED" } },
+        select: { id: true, campaignId: true, shootDate: true, endDate: true },
+        orderBy: [{ shootDate: "asc" }, { createdAt: "asc" }],
+      }),
+      this.prisma.shootDeliverable.findMany({
+        where: { auto: false, deliverable: { projectId } },
+        select: { deliverableId: true },
+      }),
+    ]);
+
+    const used = new Map<string, number>();
+    for (const row of manualRows) {
+      used.set(row.deliverableId, (used.get(row.deliverableId) ?? 0) + 1);
+    }
+
+    const links: { shootId: string; deliverableId: string }[] = [];
+    for (const shoot of shoots) {
+      for (const d of deliverables) {
+        if (shoot.campaignId && d.campaignId !== shoot.campaignId) continue;
+        if (!this.matchesWindow(d, shoot)) continue;
+        const capacity = d.plannedShootDays ?? 0;
+        const booked = used.get(d.id) ?? 0;
+        if (booked >= capacity) continue;
+        links.push({ shootId: shoot.id, deliverableId: d.id });
+        used.set(d.id, booked + 1);
+      }
+    }
+
+    await this.prisma.shootDeliverable.deleteMany({
+      where: { auto: true, shoot: { projectId } },
+    });
+    if (links.length) {
+      await this.prisma.shootDeliverable.createMany({
+        data: links.map((link) => ({ ...link, auto: true })),
+        skipDuplicates: true,
+      });
+    }
+  }
+
   // ── writes ───────────────────────────────────────────────────────────
 
   async create(projectId: string, dto: CreateShootDto, actorId?: string) {
@@ -292,6 +388,8 @@ export class FlowShootService {
     });
 
     await this.syncCalendar(shoot.id);
+    // No explicit pick = "link what this shoot day covers" (auto).
+    if (dto.deliverableIds === undefined) await this.resyncProjectAutoLinks(projectId);
     await writeSystemAudit(this.prisma, {
       actorId,
       action: "flow.shoot.create",
@@ -350,6 +448,9 @@ export class FlowShootService {
 
     const shoot = await this.prisma.shoot.update({ where: { id: shootId }, data });
     await this.syncCalendar(shoot.id);
+    // Date/status/campaign moves can change which deliverables this day
+    // covers. An explicit deliverableIds payload above is authoritative.
+    if (dto.deliverableIds === undefined) await this.resyncProjectAutoLinks(existing.projectId);
     await writeSystemAudit(this.prisma, {
       actorId,
       action: "flow.shoot.update",
@@ -370,6 +471,8 @@ export class FlowShootService {
     const existing = await this.loadShoot(shootId);
     await this.prisma.shoot.delete({ where: { id: shootId } });
     await this.removeCalendarEvent(existing.calendarEventId);
+    // The freed shoot slot may let another call-sheet cover a deliverable.
+    await this.resyncProjectAutoLinks(existing.projectId);
     await writeSystemAudit(this.prisma, {
       actorId,
       action: "flow.shoot.delete",

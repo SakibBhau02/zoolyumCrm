@@ -188,7 +188,16 @@ export function ShootTab({
   projectId: string;
   clientId?: string | null;
   shoots: Shoot[];
-  deliverables?: { id: string; title: string; workType?: { id: string; name: string } | null }[];
+  deliverables?: {
+    id: string;
+    title: string;
+    workType?: { id: string; name: string } | null;
+    startDate?: string | null;
+    dueDate?: string | null;
+    publishAt?: string | null;
+    campaignId?: string | null;
+    plannedShootDays?: number | null;
+  }[];
   employees: { id: string; name: string; roleTitle?: string | null }[];
   onChanged: () => void;
   notify: (message: string) => void;

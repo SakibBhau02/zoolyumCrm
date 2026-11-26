@@ -37,6 +37,8 @@ import { findUploadedFile, uploadsRoot } from "../common/file-storage";
 import { mediaDir, removeOptimizedImage, uploadFilename } from "../common/image-pipeline";
 import { dayKey } from "../calendar/calendar.utils";
 import { TasksService } from "../tasks/tasks.service";
+import { FlowShootService } from "./flow-shoot.service";
+import { deriveDeliverableStatus, syncDeliverableStatus } from "./deliverable-status";
 
 const DAY = 86400000;
 
@@ -128,7 +130,8 @@ export class FlowService {
     private readonly cache: CacheService,
     private readonly capital: CapitalService,
     private readonly scoring: ScoringService,
-    private readonly tasks: TasksService
+    private readonly tasks: TasksService,
+    private readonly flowShoots: FlowShootService
   ) {}
 
   async overview() {
@@ -414,13 +417,16 @@ export class FlowService {
       },
     });
     if (!project) throw new NotFoundException("Project not found");
-    // derive deliverable status from linked tasks (manual status kept when no tasks)
+    // Task-linked deliverables read their status (and completion date) from the
+    // board; manual status is kept when no task is linked.
     const deliverables = project.deliverables.map((d) => {
-      if (!d.tasks.length) return d;
-      const done = d.tasks.filter((t) => t.status === "DONE").length;
-      const active = d.tasks.filter((t) => t.status === "IN_PROGRESS" || t.status === "REVIEW").length;
-      const status = done === d.tasks.length ? "DELIVERED" : done > 0 || active > 0 ? "IN_PROGRESS" : "PENDING";
-      return { ...d, status };
+      const derived = deriveDeliverableStatus(d.tasks, d.status, d.completedAt);
+      if (derived.source === "manual") return d;
+      return {
+        ...d,
+        status: derived.status,
+        completedAt: derived.completedAt ?? d.completedAt,
+      };
     });
     const tasksTotal = project.tasks.length;
     const tasksCompleted = project.tasks.filter((t) => t.status === "DONE").length;
@@ -546,13 +552,23 @@ export class FlowService {
           `/flow/${project.id}`
         );
       }
-      await this.notifications.notifyRole(
+    await this.notifications
+      .notifyRole(
         "Owner",
         "PROJECT_UPDATE",
         "New Project Created",
         `New project "${project.name}" has been created.`,
         `/flow/${project.id}`
-      );
+      )
+      .catch(() => null);
+    // Team members listed on the project get the same assignment ping as the PM.
+    await this.notifyProjectTeam(
+      [...((project.team ?? []) as string[])],
+      { id: project.id, name: project.name },
+      "PROJECT_ASSIGNED",
+      "Project assigned to you",
+      `You are part of the team on "${project.name}".`
+    ).catch(() => null);
     } catch (e: any) {
       this.logger.warn(`Project notifications failed for ${project.id}: ${e?.message ?? e}`);
     }
@@ -671,8 +687,85 @@ export class FlowService {
     if (existing.amount?.toString() !== result.amount?.toString() || existing.currency !== result.currency) {
       await this.cache.del(`capital:project-finance:${id}`);
     }
+    await this.notifyProjectChanges(existing, result, actorId).catch((e: any) =>
+      this.logger.warn(`Project update notification failed for ${id}: ${e?.message ?? e}`)
+    );
     await this.invalidateProjects();
     return (await this.prisma.project.findUnique({ where: { id } })) ?? result;
+  }
+
+  /**
+   * Resolve project "team" entries to staff user ids. The picker stores
+   * Employee ids today, but older rows and imports contain User ids, so both
+   * are accepted (same rule as meeting attendees).
+   */
+  private async resolveTeamUserIds(ids: string[]): Promise<string[]> {
+    const unique = [...new Set(ids.filter(Boolean))];
+    if (!unique.length) return [];
+    const [users, employees, byName] = await Promise.all([
+      this.prisma.user.findMany({ where: { id: { in: unique } }, select: { id: true } }),
+      this.prisma.employee.findMany({ where: { id: { in: unique } }, select: { user: { select: { id: true } } } }),
+      // Legacy rows store employee *names* in `team`, not ids.
+      this.prisma.employee.findMany({ where: { name: { in: unique } }, select: { user: { select: { id: true } } } }),
+    ]);
+    const out = new Set(users.map((u) => u.id));
+    for (const e of [...employees, ...byName]) if (e.user?.id) out.add(e.user.id);
+    return [...out];
+  }
+
+  private async notifyProjectTeam(
+    teamIds: string[],
+    project: { id: string; name: string },
+    type: string,
+    title: string,
+    message: string,
+    excludeUserIds: string[] = []
+  ) {
+    const userIds = (await this.resolveTeamUserIds(teamIds)).filter((id) => !excludeUserIds.includes(id));
+    for (const userId of userIds) {
+      await this.notifications.create(userId, type as any, title, message, `/flow/${project.id}`).catch(() => null);
+    }
+  }
+
+  /** Only meaningful changes notify people — a rename should not ping the team. */
+  private async notifyProjectChanges(prev: any, next: any, actorId?: string) {
+    const prevTeam = new Set(((prev.team ?? []) as string[]));
+    const addedTeam = ((next.team ?? []) as string[]).filter((id) => !prevTeam.has(id));
+    const link = `/flow/${next.id}`;
+    if (next.assignedPmId && next.assignedPmId !== prev.assignedPmId && next.assignedPmId !== actorId) {
+      await this.notifications.create(
+        next.assignedPmId,
+        "PROJECT_ASSIGNED",
+        "Project assigned to you",
+        `You are now PM of "${next.name}".`,
+        link
+      ).catch(() => null);
+    }
+    if (addedTeam.length) {
+      await this.notifyProjectTeam(
+        addedTeam,
+        { id: next.id, name: next.name },
+        "PROJECT_ASSIGNED",
+        "Added to a project",
+        `You were added to the team on "${next.name}".`,
+        [actorId ?? "", next.assignedPmId ?? ""].filter(Boolean)
+      );
+    }
+    const changes: string[] = [];
+    if (prev.status !== next.status) changes.push(`status is now ${String(next.status).toLowerCase().replace(/_/g, " ")}`);
+    if (String(prev.targetEndDate ?? "") !== String(next.targetEndDate ?? "")) {
+      changes.push(next.targetEndDate ? `deadline moved to ${new Date(next.targetEndDate).toLocaleDateString("en-GB", { day: "numeric", month: "short", year: "numeric" })}` : "deadline cleared");
+    }
+    if (!changes.length) return;
+    const recipients = new Set<string>();
+    if (next.assignedPmId) recipients.add(next.assignedPmId);
+    for (const id of await this.resolveTeamUserIds([...((next.team ?? []) as string[])])) recipients.add(id);
+    recipients.delete(actorId ?? "");
+    for (const userId of recipients) {
+      await this.notifications
+        .create(userId, "PROJECT_UPDATE", `Project update — ${next.name}`, `"${next.name}": ${changes.join("; ")}.`, link)
+        .catch(() => null);
+    }
   }
 
   /**
@@ -1673,6 +1766,8 @@ export class FlowService {
       actorId, action: "flow.deliverable.create", entityType: "ProjectDeliverable", entityId: d.id,
       after: { projectId, title: d.title, kind: d.kind },
     });
+    // A new deliverable may fall inside an already-fixed shoot day.
+    await this.flowShoots.resyncProjectAutoLinks(projectId);
     await this.invalidateProjects();
     return d;
   }
@@ -1704,6 +1799,7 @@ export class FlowService {
       actorId, action: "flow.deliverable.bulk_create", entityType: "ProjectDeliverable", entityId: projectId,
       after: { projectId, count: created.length },
     });
+    await this.flowShoots.resyncProjectAutoLinks(projectId);
     await this.invalidateProjects();
     return { count: created.length, items: created };
   }
@@ -1738,9 +1834,27 @@ export class FlowService {
         });
       }
     }
-    const d = await this.prisma.projectDeliverable.update({
+    await this.prisma.projectDeliverable.update({
       where: { id: deliverableId },
       data,
+    });
+    // Task-linked deliverables take their status from the board; a manual
+    // "delivered" here must not override open work, and completing every task
+    // must stamp the completion date the reports rely on.
+    if (dto.taskIds !== undefined || dto.status !== undefined) {
+      await syncDeliverableStatus(this.prisma, deliverableId);
+    }
+    // Moving the shoot window or changing the planned days changes which shoot
+    // days cover this deliverable. Manual links are preserved.
+    if (
+      ["startDate", "dueDate", "publishAt", "plannedShootDays", "campaignId"].some(
+        (key) => (dto as any)[key] !== undefined
+      )
+    ) {
+      await this.flowShoots.resyncProjectAutoLinks(existing.projectId);
+    }
+    const d = await this.prisma.projectDeliverable.findUniqueOrThrow({
+      where: { id: deliverableId },
       include: this.deliverableInclude,
     });
     await writeSystemAudit(this.prisma, {
@@ -1842,6 +1956,8 @@ export class FlowService {
           where: { id: task.id },
           data: { deliverableId: d.id },
         });
+        // Assigning work reopens the commitment until the task is done.
+        await syncDeliverableStatus(this.prisma, d.id);
         results.push({ deliverableId: d.id, title, status: "created", taskId: task.id });
       } catch (e: any) {
         results.push({
@@ -1885,6 +2001,10 @@ export class FlowService {
   }
 
   async removeDeliverable(deliverableId: string, actorId?: string) {
+    const existing = await this.prisma.projectDeliverable.findUnique({
+      where: { id: deliverableId },
+      select: { projectId: true },
+    });
     try {
       await this.prisma.projectDeliverable.delete({ where: { id: deliverableId } });
     } catch {
@@ -1893,6 +2013,7 @@ export class FlowService {
     await writeSystemAudit(this.prisma, {
       actorId, action: "flow.deliverable.delete", entityType: "ProjectDeliverable", entityId: deliverableId,
     });
+    if (existing) await this.flowShoots.resyncProjectAutoLinks(existing.projectId);
     await this.invalidateProjects();
     return { ok: true };
   }
@@ -1910,9 +2031,26 @@ export class FlowService {
         deliverables: {
           where: dto.campaignId ? { campaignId: dto.campaignId } : undefined,
           include: {
-            tasks: { where: { archivedAt: null }, select: { id: true, status: true } },
+            tasks: {
+              where: { archivedAt: null },
+              select: { id: true, status: true, completedAt: true },
+            },
             campaign: { select: { id: true, name: true } },
             workType: { select: { id: true, name: true } },
+            shootLinks: {
+              include: {
+                shoot: {
+                  select: {
+                    id: true,
+                    title: true,
+                    shootDate: true,
+                    endDate: true,
+                    durationType: true,
+                    status: true,
+                  },
+                },
+              },
+            },
           },
           orderBy: { sortOrder: "asc" },
         },
@@ -1953,12 +2091,8 @@ export class FlowService {
       : [];
     const ownerName = new Map(owners.map((o) => [o.id, o.name]));
 
-    const deriveStatus = (d: (typeof project.deliverables)[number]) => {
-      if (!d.tasks.length) return d.status;
-      const done = d.tasks.filter((t) => t.status === "DONE").length;
-      const active = d.tasks.filter((t) => t.status === "IN_PROGRESS" || t.status === "REVIEW").length;
-      return done === d.tasks.length ? "DELIVERED" : done > 0 || active > 0 ? "IN_PROGRESS" : "PENDING";
-    };
+    const deriveStatus = (d: (typeof project.deliverables)[number]) =>
+      deriveDeliverableStatus(d.tasks, d.status, d.completedAt).status;
 
     type Bucket = { delivered: number; deliveredInPeriod: number; pending: number; total: number };
     const emptyBucket = (): Bucket => ({ delivered: 0, deliveredInPeriod: 0, pending: 0, total: 0 });
@@ -1972,12 +2106,51 @@ export class FlowService {
     const pending: any[] = [];
     let tasksTotal = 0;
     let tasksDone = 0;
+    const taskByStatus: Record<string, number> = {
+      TODO: 0,
+      IN_PROGRESS: 0,
+      REVIEW: 0,
+      BLOCKED: 0,
+      DONE: 0,
+    };
+    const daysInclusive = (startDay: Date, endDay?: Date | null) =>
+      Math.max(1, Math.round(((endDay ?? startDay).getTime() - startDay.getTime()) / DAY) + 1);
 
     for (const d of project.deliverables) {
-      const status = deriveStatus(d);
+      const derived = deriveDeliverableStatus(d.tasks, d.status, d.completedAt);
+      const status = derived.status;
+      // Manual rows keep their own stamp; task-driven rows use the latest task
+      // completion so "delivered this period" is truthful for work finished by
+      // moving cards, not only by the old manual button.
+      const completedAt = derived.source === "manual" ? d.completedAt : derived.completedAt;
       const done = d.tasks.filter((t) => t.status === "DONE").length;
       tasksTotal += d.tasks.length;
       tasksDone += done;
+      for (const t of d.tasks) {
+        taskByStatus[t.status] = (taskByStatus[t.status] ?? 0) + 1;
+      }
+
+      // Every shoot day that covers this deliverable, cancelled days excluded.
+      const linkedShoots = d.shootLinks
+        .map((link) => link.shoot)
+        .filter((s) => s.status !== "CANCELLED")
+        .map((s) => ({
+          id: s.id,
+          title: s.title,
+          date: dayKey(s.shootDate),
+          endDate: s.endDate ? dayKey(s.endDate) : null,
+          duration: s.durationType,
+          status: s.status,
+        }));
+      const shootDays = linkedShoots.reduce(
+        (n, s) =>
+          n +
+          daysInclusive(
+            new Date(`${s.date}T00:00:00.000Z`),
+            s.endDate ? new Date(`${s.endDate}T00:00:00.000Z`) : null
+          ),
+        0
+      );
 
       const kind = d.kind ?? "OTHER";
       const kindBucket = (byKind[kind] ??= emptyBucket());
@@ -2012,6 +2185,9 @@ export class FlowService {
         ownerName: d.ownerId ? ownerName.get(d.ownerId) ?? "Unknown" : null,
         dueDate: d.dueDate ? d.dueDate.toISOString() : null,
         publishAt: d.publishAt ? d.publishAt.toISOString() : null,
+        plannedShootDays: d.plannedShootDays,
+        shootDays,
+        shoots: linkedShoots,
         tasksDone: done,
         tasksTotal: d.tasks.length,
       };
@@ -2030,7 +2206,7 @@ export class FlowService {
         ownerBucket.delivered++;
         // The section says "Completed this period": work finished before the
         // window must not be re-announced inside it.
-        const inPeriod = !d.completedAt || (d.completedAt >= start && d.completedAt <= end);
+        const inPeriod = !completedAt || (completedAt >= start && completedAt <= end);
         if (inPeriod) {
           kindBucket.deliveredInPeriod++;
           workTypeBucket.deliveredInPeriod++;
@@ -2040,7 +2216,7 @@ export class FlowService {
           completed.push({
             ...item,
             // Never invent a completion date.
-            completedAt: d.completedAt ? d.completedAt.toISOString() : null,
+            completedAt: completedAt ? completedAt.toISOString() : null,
           });
         }
       } else {
@@ -2072,6 +2248,7 @@ export class FlowService {
           },
           orderBy: { createdAt: "asc" },
         },
+        deliverables: { select: { deliverableId: true } },
       },
       orderBy: { shootDate: "asc" },
     });
@@ -2087,6 +2264,7 @@ export class FlowService {
       status: s.status,
       description: s.description,
       equipment: s.equipment,
+      deliverableIds: s.deliverables.map((d) => d.deliverableId),
       crew: s.crew.map((c) => ({
         role: c.role,
         name: c.name,
@@ -2142,6 +2320,17 @@ export class FlowService {
         halfDays: shootSnapshot.filter((s) => s.duration === "HALF_DAY").length,
         crewCount: shootSnapshot.reduce((n, s) => n + s.crew.length, 0),
         equipmentCount: shootSnapshot.reduce((n, s) => n + s.equipment.length, 0),
+        deliverablesCovered: new Set(
+          shootSnapshot.flatMap((s) => s.deliverableIds.filter(Boolean))
+        ).size,
+      },
+      // Task health behind the commitments: how much work is done, still open,
+      // or sitting in review while a report is being written.
+      tasks: {
+        total: tasksTotal,
+        done: tasksDone,
+        open: tasksTotal - tasksDone,
+        byStatus: taskByStatus,
       },
       tasksFromDeliverables: { total: tasksTotal, done: tasksDone },
     };

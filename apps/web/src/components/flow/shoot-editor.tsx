@@ -141,7 +141,16 @@ export function ShootEditorModal({
   vendors: { id: string; name: string }[];
   campaigns: DeliverableCampaignRef[];
   previousShoots: Shoot[];
-  deliverables?: { id: string; title: string; workType?: { id: string; name: string } | null }[];
+  deliverables?: {
+    id: string;
+    title: string;
+    workType?: { id: string; name: string } | null;
+    startDate?: string | null;
+    dueDate?: string | null;
+    publishAt?: string | null;
+    campaignId?: string | null;
+    plannedShootDays?: number | null;
+  }[];
   onClose: () => void;
   onSaved: (shoot: Shoot) => void;
 }) {
@@ -152,6 +161,8 @@ export function ShootEditorModal({
   const [status, setStatus] = useState<ShootStatus>("PLANNED");
   const [campaignId, setCampaignId] = useState("");
   const [deliverableIds, setDeliverableIds] = useState<string[]>([]);
+  /** Auto mode omits deliverableIds so the API links what the date covers. */
+  const [autoLink, setAutoLink] = useState(true);
   const [callTime, setCallTime] = useState("");
   const [wrapTime, setWrapTime] = useState("");
   const [dateLocked, setDateLocked] = useState(false);
@@ -190,6 +201,11 @@ export function ShootEditorModal({
       setEquipment(shoot.equipment ?? []);
       setCrew((shoot.crew ?? []).map(crewToDraft));
       setDeliverableIds((shoot.deliverables ?? []).map((l) => l.deliverable.id));
+      // Pure auto links stay on auto; any manual pick opens the picker so the
+      // operator can see exactly what is attached.
+      setAutoLink(
+        (shoot.deliverables?.length ?? 0) === 0 || (shoot.deliverables ?? []).every((l) => l.auto)
+      );
     } else {
       setTitle("");
       setShootDate(todayInput());
@@ -198,6 +214,7 @@ export function ShootEditorModal({
       setStatus("PLANNED");
       setCampaignId("");
       setDeliverableIds([]);
+      setAutoLink(true);
       setCallTime("09:30");
       setWrapTime("18:00");
       setDateLocked(false);
@@ -262,6 +279,28 @@ export function ShootEditorModal({
         (c.source === "EXTERNAL" && !c.name.trim()))
   );
 
+  /**
+   * Mirrors the API matcher so the operator sees what will be attached before
+   * saving: deliverables that still need shooting and whose window contains
+   * this call-sheet's date range.
+   */
+  const autoMatches = useMemo(() => {
+    if (!autoLink || !shootDate) return [];
+    const start = new Date(`${shootDate}T00:00:00.000Z`).getTime();
+    const end = new Date(`${endDate || shootDate}T00:00:00.000Z`).getTime();
+    return deliverables.filter((d) => {
+      if (!((d.plannedShootDays ?? 0) > 0)) return false;
+      if (campaignId && d.campaignId && d.campaignId !== campaignId) return false;
+      const lower = d.startDate ? new Date(`${String(d.startDate).slice(0, 10)}T00:00:00.000Z`).getTime() : null;
+      const upperDate = d.publishAt ?? d.dueDate ?? null;
+      const upper = upperDate ? new Date(`${String(upperDate).slice(0, 10)}T00:00:00.000Z`).getTime() : null;
+      if (lower == null && upper == null) return false;
+      if (lower != null && end < lower) return false;
+      if (upper != null && start > upper) return false;
+      return true;
+    });
+  }, [autoLink, shootDate, endDate, campaignId, deliverables]);
+
   const save = async () => {
     setError(null);
     if (!title.trim()) return setError("Give the shoot a title");
@@ -287,7 +326,9 @@ export function ShootEditorModal({
         description: description.trim() || undefined,
         notes: notes.trim() || undefined,
         equipment,
-        deliverableIds,
+        // Auto mode sends no deliverableIds: the API infers coverage from the
+        // date. Picking by hand sends the explicit set.
+        ...(autoLink ? {} : { deliverableIds }),
       };
       const saved = shoot
         ? await apiFetch<Shoot>(`/flow/shoots/${shoot.id}`, {
@@ -438,42 +479,83 @@ export function ShootEditorModal({
               </Select>
             </Field>
 
-            <Field
-              label="Deliverables this shoot covers"
-              hint="A shoot day usually serves several pieces — link them so the report counts the shoot days."
-            >
-              <div className="flex max-h-40 flex-col gap-1 overflow-y-auto rounded-xl border border-border/70 p-2">
-                {!deliverables.length ? (
-                  <p className="px-1 py-1 text-meta text-muted-foreground">
-                    No deliverables in this project yet.
+            <div className="flex flex-col gap-2">
+              <Toggle
+                checked={autoLink}
+                onChange={setAutoLink}
+                label="Auto-link deliverables by shoot date"
+                hint="Pieces that still need shooting and whose window covers this date are attached automatically. Turn off to pick by hand."
+              />
+              {autoLink ? (
+                <div className="rounded-xl border border-dashed border-violet-500/40 bg-violet-500/5 p-2.5">
+                  <p className="text-meta font-semibold text-violet-600 dark:text-violet-400">
+                    {autoMatches.length
+                      ? `This date covers ${autoMatches.length} deliverable${autoMatches.length === 1 ? "" : "s"}`
+                      : "No deliverable window covers these dates"}
                   </p>
-                ) : (
-                  deliverables.map((d) => (
-                    <label
-                      key={d.id}
-                      className="flex cursor-pointer items-center gap-2 rounded-lg px-1.5 py-1 text-meta hover:bg-muted/60"
-                    >
-                      <input
-                        type="checkbox"
-                        checked={deliverableIds.includes(d.id)}
-                        onChange={(e) =>
-                          setDeliverableIds((prev) =>
-                            e.target.checked ? [...prev, d.id] : prev.filter((id) => id !== d.id)
-                          )
-                        }
-                        className="size-3.5 accent-primary"
-                      />
-                      <span className="min-w-0 flex-1 truncate">{d.title}</span>
-                      {d.workType?.name && (
-                        <span className="shrink-0 text-micro text-muted-foreground">
-                          {d.workType.name}
-                        </span>
-                      )}
-                    </label>
-                  ))
-                )}
-              </div>
-            </Field>
+                  {autoMatches.length > 0 ? (
+                    <ul className="mt-1 flex flex-col gap-0.5">
+                      {autoMatches.map((d) => (
+                        <li key={d.id} className="flex items-center gap-1.5 text-meta">
+                          <Check className="size-3 shrink-0 text-violet-500" />
+                          <span className="min-w-0 truncate">{d.title}</span>
+                          {d.workType?.name && (
+                            <span className="shrink-0 text-micro text-muted-foreground">{d.workType.name}</span>
+                          )}
+                        </li>
+                      ))}
+                    </ul>
+                  ) : (
+                    <p className="mt-1 text-micro text-muted-foreground">
+                      Give the deliverable a start/due (or go-live) date and planned shoot days, or switch manual
+                      linking on.
+                    </p>
+                  )}
+                  {(shoot?.deliverables ?? []).some((l) => !l.auto) && (
+                    <p className="mt-1.5 text-micro text-muted-foreground">
+                      Manual links already on this call-sheet are kept.
+                    </p>
+                  )}
+                </div>
+              ) : (
+                <Field
+                  label="Deliverables this shoot covers"
+                  hint="A shoot day usually serves several pieces — link them so the report counts the shoot days."
+                >
+                  <div className="flex max-h-40 flex-col gap-1 overflow-y-auto rounded-xl border border-border/70 p-2">
+                    {!deliverables.length ? (
+                      <p className="px-1 py-1 text-meta text-muted-foreground">
+                        No deliverables in this project yet.
+                      </p>
+                    ) : (
+                      deliverables.map((d) => (
+                        <label
+                          key={d.id}
+                          className="flex cursor-pointer items-center gap-2 rounded-lg px-1.5 py-1 text-meta hover:bg-muted/60"
+                        >
+                          <input
+                            type="checkbox"
+                            checked={deliverableIds.includes(d.id)}
+                            onChange={(e) =>
+                              setDeliverableIds((prev) =>
+                                e.target.checked ? [...prev, d.id] : prev.filter((id) => id !== d.id)
+                              )
+                            }
+                            className="size-3.5 accent-primary"
+                          />
+                          <span className="min-w-0 flex-1 truncate">{d.title}</span>
+                          {d.workType?.name && (
+                            <span className="shrink-0 text-micro text-muted-foreground">
+                              {d.workType.name}
+                            </span>
+                          )}
+                        </label>
+                      ))
+                    )}
+                  </div>
+                </Field>
+              )}
+            </div>
           </div>
 
           <div className="flex flex-col gap-4">

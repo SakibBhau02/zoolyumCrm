@@ -920,6 +920,10 @@ model ShootDeliverable {
   shootId       String
   deliverableId String
   createdAt     DateTime           @default(now())
+  /// True when the link was inferred from the shoot date rather than picked by
+  /// hand. Auto links are re-evaluated on every date change; manual links are
+  /// never removed by the matcher.
+  auto          Boolean            @default(false)
   shoot         Shoot              @relation(fields: [shootId], references: [id], onDelete: Cascade)
   deliverable   ProjectDeliverable @relation(fields: [deliverableId], references: [id], onDelete: Cascade)
 
@@ -1911,6 +1915,12 @@ model Invoice {
   terms          String?
   shareEnabled   Boolean           @default(true)
   shareToken     String?           @unique
+  /// Signer snapshot captured when the invoice is created/issued. A later
+  /// signature upload must never rewrite an invoice that was already sent,
+  /// so the PDF/print view reads these first and falls back to branding.
+  signatureImageUrl String?
+  signerName        String?
+  signerTitle       String?
   /// PENDING | APPROVED | REJECTED. Only enforced when the workspace turns on
   /// Settings.financeConfig.invoiceApprovalRequired; defaults to APPROVED.
   approvalStatus String            @default("APPROVED")

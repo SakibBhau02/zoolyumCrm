@@ -65,6 +65,8 @@ type Draft = {
   dueDate: string;
   publishAt: string;
   plannedShootDays: string;
+  /** Every linked shoot — manual and auto — so the picker starts truthful. */
+  shootIds: string[];
   clientVisible: boolean;
   description: string;
 };
@@ -83,6 +85,7 @@ const draftFrom = (d: ProjectDeliverable): Draft => ({
   dueDate: dayKeyOf(d.dueDate),
   publishAt: dayKeyOf(d.publishAt),
   plannedShootDays: d.plannedShootDays == null ? "" : String(d.plannedShootDays),
+  shootIds: (d.shootLinks ?? []).map((l) => l.shoot.id),
   clientVisible: d.clientVisible,
   description: d.description ?? "",
 });
@@ -92,6 +95,7 @@ export function DeliverablesTab({
   clientId,
   deliverables,
   employees,
+  shoots = [],
   onChanged,
   notify,
 }: {
@@ -99,6 +103,14 @@ export function DeliverablesTab({
   clientId?: string | null;
   deliverables: ProjectDeliverable[];
   employees: { id: string; name: string; roleTitle?: string | null; employmentStatus?: string }[];
+  /** Project call-sheets: a deliverable can point at the days it was shot. */
+  shoots?: {
+    id: string;
+    title: string;
+    shootDate: string;
+    endDate?: string | null;
+    status: string;
+  }[];
   onChanged: () => void;
   notify: (message: string) => void;
 }) {
@@ -131,6 +143,9 @@ export function DeliverablesTab({
   const [selected, setSelected] = useState<Set<string>>(new Set());
   const [expanded, setExpanded] = useState<string | null>(null);
   const [draft, setDraft] = useState<Draft | null>(null);
+  /** Only send shootIds when the picker was actually touched, so a normal
+   *  field edit never rewrites an auto-linked shoot day as a manual pick. */
+  const [shootTouched, setShootTouched] = useState(false);
   const [savingId, setSavingId] = useState<string | null>(null);
   const [bulkOpen, setBulkOpen] = useState(false);
   const [assignOpen, setAssignOpen] = useState(false);
@@ -156,6 +171,41 @@ export function DeliverablesTab({
       if (d.status === "DELIVERED") out[key].delivered++;
     }
     return out;
+  }, [deliverables]);
+
+  /** Status board: commitments delivered and the task health behind them. */
+  const board = useMemo(() => {
+    let delivered = 0;
+    let tasksTotal = 0;
+    let tasksDone = 0;
+    let tasksReview = 0;
+    let shootDaysPlanned = 0;
+    let shootDaysBooked = 0;
+    for (const d of deliverables) {
+      if (d.status === "DELIVERED") delivered++;
+      shootDaysPlanned += d.plannedShootDays ?? 0;
+      shootDaysBooked += (d.shootLinks ?? []).reduce((n, l) => {
+        if (l.shoot.status === "CANCELLED") return n;
+        const start = new Date(l.shoot.shootDate).getTime();
+        const end = l.shoot.endDate ? new Date(l.shoot.endDate).getTime() : start;
+        return n + Math.max(1, Math.round((end - start) / 86400000) + 1);
+      }, 0);
+      for (const t of d.tasks ?? []) {
+        tasksTotal++;
+        if (t.status === "DONE") tasksDone++;
+        if (t.status === "REVIEW") tasksReview++;
+      }
+    }
+    return {
+      delivered,
+      total: deliverables.length,
+      pct: deliverables.length ? Math.round((delivered / deliverables.length) * 100) : 0,
+      tasksTotal,
+      tasksDone,
+      tasksReview,
+      shootDaysPlanned,
+      shootDaysBooked,
+    };
   }, [deliverables]);
 
   const visible = useMemo(() => {
@@ -220,10 +270,12 @@ export function DeliverablesTab({
     if (expanded === d.id) {
       setExpanded(null);
       setDraft(null);
+      setShootTouched(false);
       return;
     }
     setExpanded(d.id);
     setDraft(draftFrom(d));
+    setShootTouched(false);
   };
 
   const saveDraft = async (d: ProjectDeliverable) => {
@@ -250,10 +302,12 @@ export function DeliverablesTab({
             draft.plannedShootDays === "" ? null : Math.max(0, Number(draft.plannedShootDays)),
           clientVisible: draft.clientVisible,
           description: draft.description.trim() || null,
+          ...(shootTouched ? { shootIds: draft.shootIds } : {}),
         }),
       });
       setExpanded(null);
       setDraft(null);
+      setShootTouched(false);
       notify("Deliverable updated");
       onChanged();
     } catch (e: any) {
@@ -302,6 +356,49 @@ export function DeliverablesTab({
 
   return (
     <div className="flex flex-col gap-3">
+      {/* ── status board: commitments vs work done ── */}
+      {deliverables.length > 0 && (
+        <div className="grid grid-cols-2 gap-px overflow-hidden rounded-2xl border border-border/60 bg-border/40 sm:grid-cols-4">
+          <div className="bg-card px-3 py-2">
+            <p className="text-micro font-bold uppercase tracking-wide text-muted-foreground">Delivered</p>
+            <div className="mt-0.5 flex items-baseline gap-1.5">
+              <span className="font-heading text-body-lg font-bold tabular-nums">{board.delivered}/{board.total}</span>
+              <span className="text-micro font-semibold text-muted-foreground">{board.pct}%</span>
+            </div>
+            <div className="mt-1 h-1 overflow-hidden rounded-full bg-muted">
+              <div
+                className={cn("h-full rounded-full", board.pct >= 100 ? "bg-emerald-500" : "bg-primary")}
+                style={{ width: `${board.pct}%` }}
+              />
+            </div>
+          </div>
+          <div className="bg-card px-3 py-2">
+            <p className="text-micro font-bold uppercase tracking-wide text-muted-foreground">Tasks</p>
+            <p className="mt-0.5 font-heading text-body-lg font-bold tabular-nums">
+              {board.tasksDone}/{board.tasksTotal}
+            </p>
+            <p className="mt-0.5 text-micro text-muted-foreground">
+              {board.tasksTotal ? `${board.tasksTotal - board.tasksDone} still open` : "no tasks linked yet"}
+            </p>
+          </div>
+          <div className="bg-card px-3 py-2">
+            <p className="text-micro font-bold uppercase tracking-wide text-muted-foreground">In review</p>
+            <p className={cn("mt-0.5 font-heading text-body-lg font-bold tabular-nums", board.tasksReview ? "text-amber-500" : "")}>
+              {board.tasksReview}
+            </p>
+            <p className="mt-0.5 text-micro text-muted-foreground">waiting for approval</p>
+          </div>
+          <div className="bg-card px-3 py-2">
+            <p className="text-micro font-bold uppercase tracking-wide text-muted-foreground">Shoot days</p>
+            <p className="mt-0.5 font-heading text-body-lg font-bold tabular-nums">
+              {board.shootDaysBooked}
+              <span className="text-micro font-semibold text-muted-foreground"> booked</span>
+            </p>
+            <p className="mt-0.5 text-micro text-muted-foreground">{board.shootDaysPlanned} planned</p>
+          </div>
+        </div>
+      )}
+
       {/* ── add row ── */}
       <div className="flex flex-col gap-2 rounded-2xl border border-border/60 p-3">
         <div className="flex flex-col gap-2 sm:flex-row sm:items-center">
@@ -508,6 +605,7 @@ export function DeliverablesTab({
             const tasksDone = tasks.filter((t) => t.status === "DONE").length;
             const shoots = (d.shootLinks ?? []).map((l) => l.shoot);
             const shootCount = shoots.length;
+            const autoShootCount = (d.shootLinks ?? []).filter((l) => l.auto).length;
             return (
               <div
                 key={d.id}
@@ -565,24 +663,38 @@ export function DeliverablesTab({
                     </span>
                   )}
 
-                  {d.status === "DELIVERED" ? (
-                    <button
-                      type="button"
-                      onClick={() => setStatus(d, "PENDING")}
-                      className="inline-flex items-center gap-1 rounded-full bg-emerald-500/15 px-2 py-0.5 text-micro font-bold text-emerald-500 transition-colors hover:bg-emerald-500/25"
-                      title="Reopen"
-                    >
-                      <CheckCircle2 className="size-3" /> delivered
-                    </button>
+                  {tasks.length === 0 ? (
+                    d.status === "DELIVERED" ? (
+                      <button
+                        type="button"
+                        onClick={() => setStatus(d, "PENDING")}
+                        className="inline-flex items-center gap-1 rounded-full bg-emerald-500/15 px-2 py-0.5 text-micro font-bold text-emerald-500 transition-colors hover:bg-emerald-500/25"
+                        title="Reopen"
+                      >
+                        <CheckCircle2 className="size-3" /> delivered
+                      </button>
+                    ) : (
+                      <button
+                        type="button"
+                        onClick={() => setStatus(d, "DELIVERED")}
+                        className="rounded-full bg-muted px-2 py-0.5 text-micro font-bold text-muted-foreground transition-colors hover:bg-emerald-500/15 hover:text-emerald-500"
+                        title="Mark delivered"
+                      >
+                        mark delivered
+                      </button>
+                    )
                   ) : (
-                    <button
-                      type="button"
-                      onClick={() => setStatus(d, "DELIVERED")}
-                      className="rounded-full bg-muted px-2 py-0.5 text-micro font-bold text-muted-foreground transition-colors hover:bg-emerald-500/15 hover:text-emerald-500"
-                      title="Mark delivered"
+                    <span
+                      className={cn(
+                        "rounded-full px-2 py-0.5 text-micro font-bold",
+                        d.status === "DELIVERED"
+                          ? "bg-emerald-500/15 text-emerald-500"
+                          : "bg-muted text-muted-foreground"
+                      )}
+                      title="Status follows the linked tasks — finish them to deliver"
                     >
-                      mark delivered
-                    </button>
+                      {d.status === "DELIVERED" ? "delivered via tasks" : "auto from tasks"}
+                    </span>
                   )}
 
                   <button
@@ -632,6 +744,7 @@ export function DeliverablesTab({
                         <Clapperboard className="size-3" />
                         {d.plannedShootDays ?? 0} planned
                         {shootCount ? ` · ${shootCount} date${shootCount === 1 ? "" : "s"} booked` : ""}
+                        {autoShootCount ? ` · ${autoShootCount} auto` : ""}
                       </span>
                     )}
                     {d.ownerId && (
@@ -752,6 +865,63 @@ export function DeliverablesTab({
                           placeholder="0"
                         />
                       </Field>
+                      <Field
+                        label="Shoot days"
+                        hint="Auto-linked when a shoot's date falls inside this deliverable's window — tick or untick to take manual control."
+                        className="lg:col-span-2"
+                      >
+                        {!shoots.length ? (
+                          <p className="rounded-xl border border-dashed border-border px-3 py-2 text-meta text-muted-foreground">
+                            No shoot days booked in this project yet.
+                          </p>
+                        ) : (
+                          <div className="flex max-h-36 flex-col gap-0.5 overflow-y-auto rounded-xl border border-border/70 p-1.5">
+                            {shoots.map((s) => {
+                              const link = (d.shootLinks ?? []).find((l) => l.shoot.id === s.id);
+                              const checked = draft.shootIds.includes(s.id);
+                              return (
+                                <label
+                                  key={s.id}
+                                  className={cn(
+                                    "flex cursor-pointer items-center gap-2 rounded-lg px-1.5 py-1 text-meta hover:bg-muted/60",
+                                    s.status === "CANCELLED" && "opacity-60"
+                                  )}
+                                >
+                                  <input
+                                    type="checkbox"
+                                    checked={checked}
+                                    onChange={() => {
+                                      setShootTouched(true);
+                                      setDraft({
+                                        ...draft,
+                                        shootIds: checked
+                                          ? draft.shootIds.filter((id) => id !== s.id)
+                                          : [...draft.shootIds, s.id],
+                                      });
+                                    }}
+                                    className="size-3.5 accent-primary"
+                                  />
+                                  <span className="shrink-0 font-semibold tabular-nums">
+                                    {formatDate(s.shootDate)}
+                                    {s.endDate ? ` → ${formatDate(s.endDate)}` : ""}
+                                  </span>
+                                  <span className="min-w-0 flex-1 truncate text-muted-foreground">{s.title}</span>
+                                  {s.status === "CANCELLED" && (
+                                    <span className="shrink-0 rounded-full bg-rose-500/10 px-1.5 text-micro font-bold text-rose-500">
+                                      cancelled
+                                    </span>
+                                  )}
+                                  {link?.auto && (
+                                    <span className="shrink-0 rounded-full bg-violet-500/10 px-1.5 text-micro font-bold text-violet-500">
+                                      auto
+                                    </span>
+                                  )}
+                                </label>
+                              );
+                            })}
+                          </div>
+                        )}
+                      </Field>
                       <div className="grid grid-cols-3 gap-2">
                         <Field label="Start">
                           <Input
@@ -855,6 +1025,7 @@ export function DeliverablesTab({
                           onClick={() => {
                             setExpanded(null);
                             setDraft(null);
+                            setShootTouched(false);
                           }}
                           className="rounded-lg px-2 py-1 text-meta font-bold text-muted-foreground transition-colors hover:bg-muted"
                         >
@@ -883,7 +1054,8 @@ export function DeliverablesTab({
         <span>
           Deliverables are the commitments from the proposal. Work type + channel is what the
           production report groups by, and “goes live” is the date the client sees it. A completed
-          task auto-marks its deliverable delivered.
+          task auto-marks its deliverable delivered, and a fixed shoot day is linked automatically
+          when it falls inside the deliverable&apos;s window.
         </span>
       </p>
 

@@ -529,6 +529,8 @@ export interface DeliverableType {
 
 /** A shoot attached to a deliverable, trimmed for the deliverable list. */
 export interface DeliverableShootRef {
+  /** True when inferred from the shoot date rather than picked by hand. */
+  auto?: boolean;
   shoot: {
     id: string;
     title: string;
@@ -620,6 +622,18 @@ export interface ReportDeliverableItem {
   publishAt?: string | null;
   completedAt?: string | null;
   status?: string;
+  plannedShootDays?: number | null;
+  /** Actual booked shoot days covering this deliverable. */
+  shootDays?: number;
+  /** The shoot days themselves — "shot 12 Feb, delivered 18 Feb". */
+  shoots?: {
+    id: string;
+    title: string;
+    date: string;
+    endDate: string | null;
+    duration: "HALF_DAY" | "FULL_DAY";
+    status: string;
+  }[];
   tasksDone?: number;
   tasksTotal?: number;
   workTypeName?: string | null;
@@ -668,6 +682,15 @@ export interface ReportSummary {
     halfDays: number;
     crewCount: number;
     equipmentCount: number;
+    /** Distinct deliverables covered by a shoot in this period. */
+    deliverablesCovered?: number;
+  };
+  /** Task health behind the commitments at generation time. */
+  tasks?: {
+    total: number;
+    done: number;
+    open: number;
+    byStatus: Record<string, number>;
   };
   tasksFromDeliverables: { total: number; done: number };
 }
@@ -845,6 +868,8 @@ export interface Shoot {
   crew: ShootCrewMember[];
   /** Deliverables this shoot covers (join rows). */
   deliverables?: {
+    /** True when the link came from the shoot-date matcher, not a manual pick. */
+    auto?: boolean;
     deliverable: {
       id: string;
       title: string;

@@ -2546,6 +2546,13 @@ export default function FlowWorkspace({ projectId }: { projectId?: string }) {
                 clientId={detail.client?.id}
                 deliverables={detail.deliverables ?? []}
                 employees={(employees ?? []).map((e: any) => ({ id: e.id, name: e.name, roleTitle: e.roleTitle, employmentStatus: e.employmentStatus }))}
+                shoots={(detail.shoots ?? []).map((s: any) => ({
+                  id: s.id,
+                  title: s.title,
+                  shootDate: s.shootDate,
+                  endDate: s.endDate ?? null,
+                  status: s.status,
+                }))}
                 onChanged={reload}
                 notify={notify}
               />
@@ -2560,6 +2567,11 @@ export default function FlowWorkspace({ projectId }: { projectId?: string }) {
                   id: d.id,
                   title: d.title,
                   workType: d.workType ? { id: d.workType.id, name: d.workType.name } : null,
+                  startDate: d.startDate,
+                  dueDate: d.dueDate,
+                  publishAt: d.publishAt,
+                  campaignId: d.campaignId,
+                  plannedShootDays: d.plannedShootDays,
                 }))}
                 employees={(employees ?? []).map((e: any) => ({ id: e.id, name: e.name, roleTitle: e.roleTitle }))}
                 onChanged={reload}
