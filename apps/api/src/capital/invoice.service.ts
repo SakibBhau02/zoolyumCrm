@@ -4,7 +4,7 @@ import { InvoiceStatus, RevenueTag } from "@prisma/client";
 import { PrismaService } from "../prisma/prisma.service";
 import { CacheService } from "../cache/cache.service";
 import { NotificationsService } from "../notifications/notifications.service";
-import { getBrandingConfig } from "../common/branding";
+import { getBrandingConfig, getSignerSnapshot } from "../common/branding";
 import { LedgerService, CapitalDb } from "./ledger.service";
 import { ReportingService } from "./reporting.service";
 import { WhatsappTriggersService } from "../whatsapp/whatsapp-triggers.service";
@@ -618,6 +618,9 @@ export class InvoiceService implements OnApplicationBootstrap {
       );
     }
     const target = await this.resolveBillingTarget(body.clientId, body.projectId);
+    // Freeze the signature on this document. Later uploads only affect invoices
+    // created after them; this one keeps the signer the customer was shown.
+    const signer = await getSignerSnapshot(this.prisma);
     const client = await this.prisma.client
       .findUnique({
         where: { id: target.clientId },
@@ -686,6 +689,7 @@ export class InvoiceService implements OnApplicationBootstrap {
           paymentDetails: body.paymentDetails ?? undefined,
           notes: body.notes,
           createdById,
+          ...signer,
           lineItems: {
             create: lines,
           },
@@ -881,6 +885,17 @@ export class InvoiceService implements OnApplicationBootstrap {
   async duplicateInvoice(id: string) {
     const src = await this.prisma.invoice.findUnique({ where: { id }, include: { lineItems: true } });
     if (!src) throw new NotFoundException("Invoice not found");
+    // A duplicate is a copy of the document it came from: keep the signer that
+    // document carried. Only an older invoice with no snapshot falls back to
+    // the signature currently on file.
+    const signer =
+      src.signatureImageUrl || src.signerName || src.signerTitle
+        ? {
+            signatureImageUrl: src.signatureImageUrl,
+            signerName: src.signerName,
+            signerTitle: src.signerTitle,
+          }
+        : await getSignerSnapshot(this.prisma);
     const invoice = await this.prisma.invoice.create({
       data: {
         invoiceNumber: await this.ledger.nextInvoiceNumber(),
@@ -898,6 +913,7 @@ export class InvoiceService implements OnApplicationBootstrap {
         terms: src.terms,
         paymentDetails: src.paymentDetails ?? undefined,
         notes: src.notes,
+        ...signer,
         lineItems: {
           create: src.lineItems.map((l) => ({
             description: l.description,
@@ -1295,16 +1311,29 @@ export class InvoiceService implements OnApplicationBootstrap {
       totals: t,
       projectBalance: statement?.project && !(statement as any).reason ? statement : null,
       paymentAccounts: await this.paymentAccounts(),
+      // The invoice's own signer snapshot wins over the live branding so a
+      // shared link keeps showing the signature the document was issued with.
+      signatureImageUrl: inv.signatureImageUrl ?? branding?.signatureImageUrl ?? null,
+      signerName: inv.signerName ?? branding?.authorizedSignerName ?? null,
+      signerTitle: inv.signerTitle ?? branding?.authorizedSignerTitle ?? null,
       branding: branding
         ? {
             appName: branding.appName, tagline: branding.tagline, email: branding.email, phone: branding.phone,
             address: branding.address, city: branding.city, country: branding.country, website: branding.website,
             logoDarkUrl: branding.logoDarkUrl, primaryColor: branding.primaryColor,
-            authorizedSignerName: branding.authorizedSignerName, authorizedSignerTitle: branding.authorizedSignerTitle,
-            signatureImageUrl: branding.signatureImageUrl, defaultPaymentDetails: branding.defaultPaymentDetails,
+            authorizedSignerName: inv.signerName ?? branding.authorizedSignerName,
+            authorizedSignerTitle: inv.signerTitle ?? branding.authorizedSignerTitle,
+            signatureImageUrl: inv.signatureImageUrl ?? branding.signatureImageUrl,
+            defaultPaymentDetails: branding.defaultPaymentDetails,
             defaultTerms: branding.defaultTerms, defaultNotes: branding.defaultNotes,
           }
-        : null,
+        : inv.signatureImageUrl || inv.signerName
+          ? {
+              authorizedSignerName: inv.signerName,
+              authorizedSignerTitle: inv.signerTitle,
+              signatureImageUrl: inv.signatureImageUrl,
+            }
+          : null,
     };
   }
 

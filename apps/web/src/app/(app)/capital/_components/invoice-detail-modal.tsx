@@ -3,7 +3,7 @@
 import { useEffect, useState } from "react";
 import dynamic from "next/dynamic";
 import { Bell, Download, FileDown, HandCoins, Mail, MessageCircle, Pencil, Plus, Printer, Trash2, Wallet } from "lucide-react";
-import { apiFetch } from "@/lib/api";
+import { apiFetch, API_URL } from "@/lib/api";
 import { formatBDT, formatDate } from "@/lib/format";
 import { useBranding } from "@/lib/branding-context";
 import { REMINDER_TYPES, invoiceTotals, numberToWords, paymentSerial, receiptLabel } from "@/lib/invoice-utils";
@@ -52,6 +52,16 @@ export function InvoiceDetailModal({
   const bankAccounts = cap?.bankAccounts ?? [];
   const openBalanceInvoice = cap?.openBalanceInvoice ?? ((_p: any) => {});
   const [detail, setDetail] = useState<any | null>(null);
+  // The signer frozen on this invoice wins over live branding; older invoices
+  // (no snapshot) keep falling back to the workspace signature.
+  const sigSrc: string | null = detail?.signatureImageUrl || branding?.signatureImageUrl || null;
+  const signerName: string | null = detail?.signerName || branding?.authorizedSignerName || null;
+  const signerTitle: string | null = detail?.signerTitle || branding?.authorizedSignerTitle || null;
+  const sigPreviewUrl = sigSrc
+    ? sigSrc.startsWith("/api/")
+      ? `${API_URL}${sigSrc.slice(4)}`
+      : sigSrc
+    : null;
   const [loading, setLoading] = useState(false);
   const [projBalance, setProjBalance] = useState<any | null>(null);
   const [payOpen, setPayOpen] = useState(false);
@@ -274,9 +284,9 @@ export function InvoiceDetailModal({
     if (!detail || receiptBusy) return;
     setReceiptBusy(true);
     try {
-      const { buildReceiptPdf: receiptBuilder, resolveBrandingImages, ensurePdfFonts } = await fromPdf();
+      const { buildReceiptPdf: receiptBuilder, resolveBrandingImages, ensurePdfFonts, applyInvoiceSigner } = await fromPdf();
       await ensurePdfFonts();
-      const fullBranding = await resolveBrandingImages(branding ? { ...branding } : undefined);
+      const fullBranding = await resolveBrandingImages(applyInvoiceSigner(branding ? { ...branding } : undefined, detail));
       const rdoc = receiptBuilder(detail, { ...p, index: receiptIndex(p) }, fullBranding);
       rdoc.save(`${receiptNo(p)}.pdf`);
     } catch {
@@ -296,9 +306,9 @@ export function InvoiceDetailModal({
       setDetail(fresh);
       const newest = (fresh?.payments ?? [])[0];
       if (newest) {
-        const { buildReceiptPdf: receiptBuilder, resolveBrandingImages, ensurePdfFonts } = await fromPdf();
+        const { buildReceiptPdf: receiptBuilder, resolveBrandingImages, ensurePdfFonts, applyInvoiceSigner } = await fromPdf();
         await ensurePdfFonts();
-        const fullBranding = await resolveBrandingImages(branding ? { ...branding } : undefined);
+        const fullBranding = await resolveBrandingImages(applyInvoiceSigner(branding ? { ...branding } : undefined, fresh));
         const serial = newest.serial ?? paymentSerial(fresh.payments, newest.id);
         const rdoc = receiptBuilder(fresh, { ...newest, index: Math.max(serial - 1, 0) }, fullBranding);
         rdoc.save(`${receiptLabel(fresh.invoiceNumber, fresh.payments, newest)}.pdf`);
@@ -849,18 +859,18 @@ export function InvoiceDetailModal({
               </p>
             )}
 
-            {(branding?.authorizedSignerName || branding?.signatureImageUrl) && (
+            {(signerName || sigPreviewUrl) && (
               <div className="flex justify-end">
                 <div className="flex w-48 flex-col items-center gap-1 text-center">
-                  {branding?.signatureImageUrl ? (
+                  {sigPreviewUrl ? (
                     // eslint-disable-next-line @next/next/no-img-element
-                    <img src={branding.signatureImageUrl} alt="signature" className="h-12 object-contain" />
+                    <img src={sigPreviewUrl} alt="signature" className="h-12 object-contain" />
                   ) : (
                     <p className="font-serif text-section italic text-primary">Authorized Representative</p>
                   )}
                   <div className="h-px w-full bg-border" />
-                  <p className="text-meta font-semibold">{branding.authorizedSignerName}</p>
-                  {branding.authorizedSignerTitle && <p className="text-micro text-muted-foreground">{branding.authorizedSignerTitle}</p>}
+                  <p className="text-meta font-semibold">{signerName}</p>
+                  {signerTitle && <p className="text-micro text-muted-foreground">{signerTitle}</p>}
                 </div>
               </div>
             )}

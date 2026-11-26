@@ -1,7 +1,16 @@
 "use client";
 
 import { jsPDF } from "jspdf";
-import { ensurePdfFonts, registerPdfFonts, resolveBrandingImages, hexToRgb, type InvoiceBranding } from "./invoice-pdf";
+import {
+  ensurePdfFonts,
+  registerPdfFonts,
+  useBodyFont,
+  pdfImageFormat,
+  resolveBrandingImages,
+  hexToRgb,
+  type InvoiceBranding,
+} from "./invoice-pdf";
+import { createA4Pdf, docFontFamily, pdfSplit, pdfText, pdfWidth } from "./pdf-base";
 
 const M = 14;
 const W = 210 - M * 2;
@@ -24,8 +33,7 @@ const dateShort = (d: any) => {
  * Taka sign (৳) renders correctly instead of a missing-glyph box.
  */
 export async function buildPayslipPdf(data: any, branding?: InvoiceBranding | null): Promise<jsPDF> {
-  const fontsOk = await ensurePdfFonts();
-  const font = fontsOk ? "hind-siliguri" : "helvetica";
+  await ensurePdfFonts();
   const b = (await resolveBrandingImages(branding).catch(() => branding)) ?? branding;
   const accent = hexToRgb(b?.primaryColor ?? "") ?? [124, 58, 237];
   const INK: [number, number, number] = [24, 24, 27];
@@ -38,8 +46,12 @@ export async function buildPayslipPdf(data: any, branding?: InvoiceBranding | nu
   const appName = b?.appName?.trim() || data?.company?.name || "Zoolyum OS";
   const sym = "৳";
 
-  const doc = new jsPDF({ unit: "mm", format: "a4", compress: true });
+  const doc = createA4Pdf();
   registerPdfFonts(doc);
+  // Match the on-screen typeface (Inter) instead of jsPDF's built-in Helvetica;
+  // Bengali strings still fall back to Hind Siliguri per string.
+  useBodyFont(doc);
+  const font = docFontFamily(doc);
 
   // ── Header ────────────────────────────────────────────────────────────
   doc.setFillColor(...accent);
@@ -50,7 +62,7 @@ export async function buildPayslipPdf(data: any, branding?: InvoiceBranding | nu
   let drewLogo = false;
   if (logo) {
     try {
-      doc.addImage(logo, "PNG", M, y - 6, 34, 12, undefined, "FAST");
+      doc.addImage(logo, pdfImageFormat(logo), M, y - 6, 34, 12, undefined, "FAST");
       drewLogo = true;
     } catch {
       /* fall through to the wordmark */
@@ -60,28 +72,41 @@ export async function buildPayslipPdf(data: any, branding?: InvoiceBranding | nu
     doc.setFont(font, "bold");
     doc.setFontSize(14);
     doc.setTextColor(...INK);
-    doc.text(appName, M, y);
+    pdfText(doc, appName, M, y);
   }
   const addrLine = [b?.address, b?.city, b?.country].filter(Boolean).join(", ");
   doc.setFont(font, "normal");
   doc.setFontSize(8);
   doc.setTextColor(...SLATE);
-  if (addrLine) doc.text(addrLine, M, y + 5);
-  if (b?.phone || b?.email) doc.text([b?.phone, b?.email].filter(Boolean).join("  •  "), M, y + 9);
+  // Keep the address inside the left column and under the logo: drawing it as
+  // one unbroken line ran it across the sheet and printed over the wordmark.
+  const addrW = 96;
+  let addrY = y + 10;
+  if (addrLine) {
+    for (const ln of pdfSplit(doc, addrLine, addrW)) {
+      pdfText(doc, ln, M, addrY);
+      addrY += 3.6;
+    }
+  }
+  const contactLine = [b?.phone, b?.email].filter(Boolean).join("  •  ");
+  if (contactLine) {
+    pdfText(doc, contactLine, M, addrY);
+    addrY += 3.6;
+  }
 
   doc.setFont(font, "bold");
   doc.setFontSize(8);
   doc.setTextColor(...accent);
-  doc.text("SALARY SLIP", RM, y - 2, { align: "right" });
+  pdfText(doc, "SALARY SLIP", RM, y - 2, { align: "right" });
   doc.setFontSize(16);
   doc.setTextColor(...INK);
-  doc.text(String(r.period ?? "—"), RM, y + 5, { align: "right" });
+  pdfText(doc, String(r.period ?? "—"), RM, y + 5, { align: "right" });
   doc.setFont(font, "normal");
   doc.setFontSize(8);
   doc.setTextColor(...SLATE);
-  doc.text(`Status: ${String(r.status ?? "DRAFT")}`, RM, y + 10, { align: "right" });
+  pdfText(doc, `Status: ${String(r.status ?? "DRAFT")}`, RM, y + 10, { align: "right" });
 
-  y += 14;
+  y = Math.max(y + 14, addrY + 1);
   doc.setDrawColor(...accent);
   doc.setLineWidth(0.6);
   doc.line(M, y, RM, y);
@@ -91,14 +116,14 @@ export async function buildPayslipPdf(data: any, branding?: InvoiceBranding | nu
   doc.setFont(font, "bold");
   doc.setFontSize(13);
   doc.setTextColor(...INK);
-  doc.text(emp.name ?? "Employee", M, y);
+  pdfText(doc, emp.name ?? "Employee", M, y);
   doc.setFont(font, "normal");
   doc.setFontSize(8.5);
   doc.setTextColor(...SLATE);
   y += 5;
-  doc.text([emp.roleTitle, emp.department].filter(Boolean).join(" · ") || "—", M, y);
+  pdfText(doc, [emp.roleTitle, emp.department].filter(Boolean).join(" · ") || "—", M, y);
   y += 4.2;
-  doc.text(`Joined ${dateShort(emp.joinDate)} · Pay period ${r.period ?? "—"}`, M, y);
+  pdfText(doc, `Joined ${dateShort(emp.joinDate)} · Pay period ${r.period ?? "—"}`, M, y);
 
   // Net pay callout, right side of the employee block
   doc.setFillColor(245, 243, 255);
@@ -108,11 +133,11 @@ export async function buildPayslipPdf(data: any, branding?: InvoiceBranding | nu
   doc.setFont(font, "normal");
   doc.setFontSize(7.5);
   doc.setTextColor(...accent);
-  doc.text("NET PAY", RM - 59, y - 9);
+  pdfText(doc, "NET PAY", RM - 59, y - 9);
   doc.setFont(font, "bold");
   doc.setFontSize(15);
   doc.setTextColor(...accent);
-  doc.text(`${sym} ${money(r.netPay)}`, RM - 59, y - 1.5);
+  pdfText(doc, `${sym} ${money(r.netPay)}`, RM - 59, y - 1.5);
 
   // ── Tables ────────────────────────────────────────────────────────────
   y += 12;
@@ -124,14 +149,14 @@ export async function buildPayslipPdf(data: any, branding?: InvoiceBranding | nu
     doc.setFont(font, "bold");
     doc.setFontSize(7.5);
     doc.setTextColor(...accent);
-    doc.text(label, x, y);
+    pdfText(doc, label, x, y);
   };
   const row = (label: string, value: string, x: number, yy: number, opts: { bold?: boolean; tone?: [number, number, number] } = {}) => {
     doc.setFont(font, opts.bold ? "bold" : "normal");
     doc.setFontSize(9);
     doc.setTextColor(...(opts.tone ?? INK));
-    doc.text(label, x, yy);
-    doc.text(value, x + halfW, yy, { align: "right" });
+    pdfText(doc, label, x, yy);
+    pdfText(doc, value, x + halfW, yy, { align: "right" });
   };
 
   const earningsY = y;
@@ -170,7 +195,7 @@ export async function buildPayslipPdf(data: any, branding?: InvoiceBranding | nu
     doc.setFont(font, "normal");
     doc.setFontSize(9);
     doc.setTextColor(...FAINT);
-    doc.text("No deductions this period", rightX, dy);
+    pdfText(doc, "No deductions this period", rightX, dy);
     dy += 5;
   }
   const totalDed = late + half + absent + unpaid;
@@ -191,7 +216,7 @@ export async function buildPayslipPdf(data: any, branding?: InvoiceBranding | nu
   doc.setFont(font, "bold");
   doc.setFontSize(7.5);
   doc.setTextColor(...accent);
-  doc.text("ATTENDANCE THIS PERIOD", M + 4, y + 5.2);
+  pdfText(doc, "ATTENDANCE THIS PERIOD", M + 4, y + 5.2);
   doc.setFont(font, "normal");
   doc.setFontSize(8.5);
   doc.setTextColor(...SLATE);
@@ -202,7 +227,7 @@ export async function buildPayslipPdf(data: any, branding?: InvoiceBranding | nu
     `Absent: ${bd.absentDays ?? 0}`,
     Number(bd.dailyRate ?? 0) > 0 ? `Daily rate: ${sym} ${money(bd.dailyRate)}` : null,
   ].filter(Boolean) as string[];
-  doc.text(stats.join("     •     "), M + 4, y + 11.5);
+  pdfText(doc, stats.join("     •     "), M + 4, y + 11.5);
 
   y += 24;
 
@@ -212,9 +237,9 @@ export async function buildPayslipPdf(data: any, branding?: InvoiceBranding | nu
   doc.setFont(font, "bold");
   doc.setFontSize(10);
   doc.setTextColor(255, 255, 255);
-  doc.text("NET PAY", M + 4, y + 9);
+  pdfText(doc, "NET PAY", M + 4, y + 9);
   doc.setFontSize(13);
-  doc.text(`${sym} ${money(r.netPay)}`, RM - 4, y + 9, { align: "right" });
+  pdfText(doc, `${sym} ${money(r.netPay)}`, RM - 4, y + 9, { align: "right" });
 
   // ── Footer ────────────────────────────────────────────────────────────
   // Sit right under the content (capped near the bottom) — anchoring to the
@@ -226,11 +251,11 @@ export async function buildPayslipPdf(data: any, branding?: InvoiceBranding | nu
   doc.setFont(font, "normal");
   doc.setFontSize(7.5);
   doc.setTextColor(...FAINT);
-  doc.text(`Generated ${dateShort(new Date())} · Deductions follow the attendance policy (late ladder, half-day cutoff, daily rate divisor).`, M, footY);
-  doc.text("Authorized signature", RM, footY + 6, { align: "right" });
+  pdfText(doc, `Generated ${dateShort(new Date())} · Deductions follow the attendance policy (late ladder, half-day cutoff, daily rate divisor).`, M, footY);
+  pdfText(doc, "Authorized signature", RM, footY + 6, { align: "right" });
   doc.line(RM - 44, footY + 2, RM, footY + 2);
   doc.setFontSize(7);
-  doc.text(`Powered by ${appName}`, M, footY + 10);
+  pdfText(doc, `Powered by ${appName}`, M, footY + 10);
 
   return doc;
 }

@@ -67,7 +67,9 @@ export function InvoicePrintView({
   const appName = branding?.appName?.trim() || "Zoolyum";
   const addrLine = [branding?.address, branding?.city, branding?.country].filter(Boolean).join(", ");
   const logoUrl = brandingImg(branding?.logoDarkUrl);
-  const sigUrl = brandingImg(branding?.signatureImageUrl);
+  const sigUrl = brandingImg(detail?.signatureImageUrl || branding?.signatureImageUrl);
+  const signerName = detail?.signerName || branding?.authorizedSignerName;
+  const signerTitle = detail?.signerTitle || branding?.authorizedSignerTitle;
   const showStatement = projBalance?.project && !projBalance?.reason;
   const sym = currencySymbol(detail.currency);
   const pay = pickPaymentDetails(detail.paymentDetails, branding?.defaultPaymentDetails);
@@ -253,8 +255,8 @@ export function InvoicePrintView({
         <div className="w-44 shrink-0 text-center">
           {sigUrl && <img src={sigUrl} alt="" className="mx-auto mb-1 h-10 w-auto max-w-[160px] object-contain" />}
           <div className="border-t border-slate-300 pt-1">
-            <p className="text-[11px] font-bold">{branding?.authorizedSignerName?.trim() || "Authorized Signer"}</p>
-            <p className="text-[9.5px] text-slate-400">{branding?.authorizedSignerTitle?.trim() || "Authorized Signature"}</p>
+            <p className="text-[11px] font-bold">{signerName?.trim() || "Authorized Signer"}</p>
+            <p className="text-[9.5px] text-slate-400">{signerTitle?.trim() || "Authorized Signature"}</p>
           </div>
         </div>
       </div>

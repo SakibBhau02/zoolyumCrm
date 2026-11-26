@@ -10,6 +10,7 @@ import { WhatsappTriggersService } from "../whatsapp/whatsapp-triggers.service";
 import { buildTrend, invalidateFinance, invoiceTotals, logAudit, POSTABLE_STATUSES } from "./finance-kernel";
 import { AccountsService } from "../accounts/accounts.service";
 import { advanceBillingDate as advanceBillingDateShared } from "../common/billing-date";
+import { getSignerSnapshot } from "../common/branding";
 
 @Injectable()
 export class BillingService {
@@ -61,6 +62,9 @@ export class BillingService {
     const projects = await this.prisma.project.findMany({
       where: { billingType: "RECURRING", nextBillingDate: { lte: new Date() } },
     });
+    // Auto-generated invoices must carry the signature that is live today, the
+    // same way a hand-made invoice does.
+    const signer = await getSignerSnapshot(this.prisma);
     let created = 0;
     for (const p of projects) {
       const amount = Number(p.monthlyRate ?? 0);
@@ -78,6 +82,7 @@ export class BillingService {
           issueDate,
           dueDate: due,
           status: "SENT",
+          ...signer,
           lineItems: {
             create: [{ description: `Recurring retainer — ${p.name}`, quantity: 1, unitPrice: amount, amount, revenueTag: "AGENCY_REVENUE" }],
           },
@@ -235,6 +240,7 @@ export class BillingService {
       where: { billingCycleType: "MONTHLY_RETAINER", autoGenerateInvoice: true },
       include: { contacts: { select: { email: true }, take: 1 } },
     });
+    const signer = await getSignerSnapshot(this.prisma);
     let created = 0;
     for (const c of clients) {
       const amount = Number(c.monthlyAmount ?? 0);
@@ -292,6 +298,7 @@ export class BillingService {
           dueDate: due,
           status: "SENT",
           notes: `${periodLabel} Retainer Bill for ${monthName}. [Retainer: ${cycleId}]`,
+          ...signer,
           lineItems: {
             create: [{ description, quantity: 1, unitPrice: amount, amount, revenueTag: "AGENCY_REVENUE" }],
           },

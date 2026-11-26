@@ -5,6 +5,7 @@ import "./globals.css";
 import { AuthProvider } from "@/lib/auth";
 import { QueryProvider } from "@/lib/query-provider";
 import { BrandingProvider } from "@/lib/branding-context";
+import { PeoplePhotosProvider } from "@/lib/people-photos";
 import { brandingStyleSheet } from "@/lib/branding-theme";
 import { getServerBranding } from "@/lib/branding-server";
 import { RouteTitle } from "@/components/route-title";
@@ -69,7 +70,9 @@ export default async function RootLayout({
         <QueryProvider>
           <BrandingProvider initialBranding={branding}>
             <RouteTitle />
-            <AuthProvider>{children}</AuthProvider>
+            <AuthProvider>
+              <PeoplePhotosProvider>{children}</PeoplePhotosProvider>
+            </AuthProvider>
           </BrandingProvider>
         </QueryProvider>
       </body>

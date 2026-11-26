@@ -1,15 +1,18 @@
 import { jsPDF } from "jspdf";
+import { createA4Pdf, docFontFamily, fitTextToWidth, pdfSplit, pdfText, pdfWidth } from "./pdf-base";
 import {
   ensurePdfFonts,
   fitImageBox,
   hexToRgb,
+  pdfImageFormat,
   registerPdfFonts,
   resolveBrandingImages,
+  useBodyFont,
   type InvoiceBranding,
 } from "./invoice-pdf";
 
 /**
- * Client-portal project report → A4 PDF.
+ * Client-portal project report – A4 PDF.
  *
  * Mirrors the invoice sheet (embedded Bengali font, branding, page numbers) so
  * the client can archive the weekly/monthly update the agency sent.
@@ -52,14 +55,16 @@ export async function buildPortalReportPdf(
   report: PortalReportData,
   branding?: InvoiceBranding | null
 ): Promise<jsPDF> {
-  const fontsLoaded = await ensurePdfFonts();
+  await ensurePdfFonts();
   const withImages = await resolveBrandingImages(branding ?? null);
-  const font = fontsLoaded ? "hind-siliguri" : "helvetica";
   const accent: [number, number, number] =
     (withImages?.primaryColor && hexToRgb(withImages.primaryColor)) || [124, 58, 237];
 
-  const doc = new jsPDF({ unit: "mm", format: "a4", compress: true });
+  const doc = createA4Pdf();
   registerPdfFonts(doc);
+  // Inter for Latin copy (matches the screen), Hind Siliguri per Bengali string.
+  useBodyFont(doc);
+  const font = docFontFamily(doc);
   doc.setFont(font, "normal");
 
   let y = M;
@@ -84,7 +89,7 @@ export async function buildPortalReportPdf(
         w = fit.w;
         h = fit.h;
       } catch {}
-      doc.addImage(logo, detectFormat(logo), M, y + (13 - h) / 2, w, h);
+      doc.addImage(logo, pdfImageFormat(logo), M, y + (13 - h) / 2, w, h);
       y += 15;
     } catch {
       y += 2;
@@ -95,7 +100,7 @@ export async function buildPortalReportPdf(
     doc.setFont(font, "bold");
     doc.setFontSize(8);
     doc.setTextColor(255, 255, 255);
-    doc.text(
+    pdfText(doc, 
       (withImages?.appName ?? "ZOOLYUM")
         .split(/\s+/)
         .map((x) => x[0])
@@ -108,33 +113,33 @@ export async function buildPortalReportPdf(
     );
     doc.setFontSize(14);
     doc.setTextColor(...INK);
-    doc.text(withImages?.appName ?? "Zoolyum", M + 11.5, y + 6.5);
+    pdfText(doc, withImages?.appName ?? "Zoolyum", M + 11.5, y + 6.5);
     y += 10;
   }
 
   doc.setFont(font, "bold");
   doc.setFontSize(15);
   doc.setTextColor(...accent);
-  doc.text("PROJECT REPORT", RM, headerTop + 6, { align: "right" });
+  pdfText(doc, "PROJECT REPORT", RM, headerTop + 6, { align: "right" });
   doc.setFont(font, "normal");
   doc.setFontSize(8.5);
   doc.setTextColor(...SLATE);
-  doc.text(`${date(report.periodStart)} — ${date(report.periodEnd)}`, RM, headerTop + 12, { align: "right" });
+  pdfText(doc, `${date(report.periodStart)} — ${date(report.periodEnd)}`, RM, headerTop + 12, { align: "right" });
   doc.setFontSize(8);
   doc.setTextColor(...FAINT);
-  doc.text(`Generated ${date(report.sentAt ?? new Date())}`, RM, headerTop + 16.5, { align: "right" });
+  pdfText(doc, `Generated ${date(report.sentAt ?? new Date())}`, RM, headerTop + 16.5, { align: "right" });
 
   let ty = Math.max(y, headerTop + 11);
   doc.setFontSize(8);
   doc.setTextColor(...SLATE);
   const addr = [withImages?.address, withImages?.city, withImages?.country].filter(Boolean).join(", ");
   if (addr) {
-    doc.text(addr, M, ty);
+    pdfText(doc, addr, M, ty);
     ty += 3.8;
   }
   const contact = [withImages?.phone, withImages?.email].filter(Boolean).join("  •  ");
   if (contact) {
-    doc.text(contact, M, ty);
+    pdfText(doc, contact, M, ty);
     ty += 3.8;
   }
 
@@ -148,15 +153,15 @@ export async function buildPortalReportPdf(
   doc.setFont(font, "bold");
   doc.setFontSize(14);
   doc.setTextColor(...INK);
-  const titleLines = doc.splitTextToSize(String(report.title ?? ""), W).slice(0, 2);
+  const titleLines = pdfSplit(doc, String(report.title ?? ""), W).slice(0, 2);
   titleLines.forEach((line: string, i: number) => {
-    doc.text(line, M, y + i * 5.8);
+    pdfText(doc, line, M, y + i * 5.8);
   });
   y += titleLines.length * 5.8 + 1;
   doc.setFont(font, "normal");
   doc.setFontSize(8.5);
   doc.setTextColor(...SLATE);
-  doc.text(
+  pdfText(doc, 
     [report.projectName, report.clientName].filter(Boolean).join("  •  "),
     M,
     y
@@ -185,11 +190,11 @@ export async function buildPortalReportPdf(
     doc.setFont(font, "normal");
     doc.setFontSize(6.5);
     doc.setTextColor(...FAINT);
-    doc.text(c.label.toUpperCase(), x + 3, y + 5);
+    pdfText(doc, c.label.toUpperCase(), x + 3, y + 5);
     doc.setFont(font, "bold");
     doc.setFontSize(11);
     doc.setTextColor(...INK);
-    doc.text(c.value, x + 3, y + 11.5);
+    pdfText(doc, c.value, x + 3, y + 11.5);
   });
   y += 21;
 
@@ -201,13 +206,13 @@ export async function buildPortalReportPdf(
     doc.setFont(font, "bold");
     doc.setFontSize(9.5);
     doc.setTextColor(...accent);
-    doc.text(title.toUpperCase(), M, y);
+    pdfText(doc, title.toUpperCase(), M, y);
     y += subtitle ? 4.2 : 5;
     if (subtitle) {
       doc.setFont(font, "normal");
       doc.setFontSize(7.5);
       doc.setTextColor(...FAINT);
-      doc.text(subtitle, M, y);
+      pdfText(doc, subtitle, M, y);
       y += 4.5;
     }
   };
@@ -217,7 +222,7 @@ export async function buildPortalReportPdf(
     doc.setFont(font, "italic");
     doc.setFontSize(8);
     doc.setTextColor(...FAINT);
-    doc.text("Nothing marked complete in this period.", M + 2, y + 3);
+    pdfText(doc, "Nothing marked complete in this period.", M + 2, y + 3);
     y += 8;
   }
   completed.forEach((item, i) => {
@@ -231,8 +236,8 @@ export async function buildPortalReportPdf(
     doc.setFont(font, "bold");
     doc.setFontSize(8);
     doc.setTextColor(...INK);
-    const itemTitle = doc.splitTextToSize(`${i + 1}. ${titleOf(item)}`, W - 42)[0] ?? "";
-    doc.text(itemTitle, M + 3, y + 4);
+    const itemTitle = pdfSplit(doc, `${i + 1}. ${titleOf(item)}`, W - 42)[0] ?? "";
+    pdfText(doc, itemTitle, M + 3, y + 4);
     doc.setFont(font, "normal");
     doc.setFontSize(7);
     doc.setTextColor(...FAINT);
@@ -242,7 +247,7 @@ export async function buildPortalReportPdf(
     ]
       .filter(Boolean)
       .join("  •  ");
-    if (meta) doc.text(meta, RM - 3, y + 4, { align: "right" });
+    if (meta) pdfText(doc, meta, RM - 3, y + 4, { align: "right" });
     y += 8.5;
   });
   y += 3;
@@ -252,7 +257,7 @@ export async function buildPortalReportPdf(
     doc.setFont(font, "italic");
     doc.setFontSize(8);
     doc.setTextColor(...FAINT);
-    doc.text("No open items shared for this period.", M + 2, y + 3);
+    pdfText(doc, "No open items shared for this period.", M + 2, y + 3);
     y += 8;
   }
   pending.forEach((item, i) => {
@@ -265,14 +270,14 @@ export async function buildPortalReportPdf(
     doc.setFont(font, "normal");
     doc.setFontSize(8);
     doc.setTextColor(...INK);
-    const pendingTitle = doc.splitTextToSize(`${i + 1}. ${titleOf(item)}`, W - 30)[0] ?? "";
-    doc.text(pendingTitle, M + 3, y + 4);
+    const pendingTitle = pdfSplit(doc, `${i + 1}. ${titleOf(item)}`, W - 30)[0] ?? "";
+    pdfText(doc, pendingTitle, M + 3, y + 4);
     const st = statusOf(item);
     if (st) {
       doc.setFont(font, "bold");
       doc.setFontSize(6.8);
       doc.setTextColor(180, 83, 9);
-      doc.text(st.toUpperCase(), RM - 3, y + 4, { align: "right" });
+      pdfText(doc, st.toUpperCase(), RM - 3, y + 4, { align: "right" });
     }
     y += 7.5;
   });
@@ -289,10 +294,10 @@ export async function buildPortalReportPdf(
       doc.setFont(font, "normal");
       doc.setFontSize(8);
       doc.setTextColor(...SLATE);
-      doc.text(k, M + 2, y);
+      pdfText(doc, k, M + 2, y);
       doc.setFont(font, "bold");
       doc.setTextColor(...INK);
-      doc.text(v, RM - 3, y, { align: "right" });
+      pdfText(doc, v, RM - 3, y, { align: "right" });
       y += 4.6;
     });
     y += 3;
@@ -303,13 +308,13 @@ export async function buildPortalReportPdf(
     doc.setFont(font, "normal");
     doc.setFontSize(8);
     doc.setTextColor(...SLATE);
-    const lines = doc.splitTextToSize(report.note, W - 4);
+    const lines = pdfSplit(doc, report.note, W - 4);
     for (const line of lines) {
       if (y > PAGE_H - 22) {
         doc.addPage();
         y = M;
       }
-      doc.text(line, M + 2, y);
+      pdfText(doc, line, M + 2, y);
       y += 4;
     }
     y += 4;
@@ -325,15 +330,14 @@ export async function buildPortalReportPdf(
     doc.setFont(font, "normal");
     doc.setFontSize(7);
     doc.setTextColor(...FAINT);
-    doc.text(
-      [withImages?.appName ?? "Zoolyum", addr].filter(Boolean).join(" • ").slice(0, 95),
-      M,
-      PAGE_H - 8
-    );
-    doc.text(`Page ${i} of ${total}`, RM, PAGE_H - 8, { align: "right" });
+    const pageLabel = `Page ${i} of ${total}`;
+    const room = W - pdfWidth(doc, pageLabel) - 6;
+    const footLeft = [withImages?.appName ?? "Zoolyum", addr].filter(Boolean).join(" • ");
+    pdfText(doc, fitTextToWidth(doc, footLeft, room), M, PAGE_H - 8);
+    pdfText(doc, pageLabel, RM, PAGE_H - 8, { align: "right" });
     doc.setFontSize(6.5);
     doc.setTextColor(148, 163, 184);
-    doc.text(
+    pdfText(doc, 
       `Shared with ${report.clientName ?? "client"} via Zoolyum Portal`,
       PAGE_W / 2,
       PAGE_H - 4.6,
@@ -343,10 +347,3 @@ export async function buildPortalReportPdf(
   return doc;
 }
 
-function detectFormat(urlOrMime: string): string {
-  const s = urlOrMime.toLowerCase();
-  if (s.includes("jpeg") || s.includes("jpg")) return "JPEG";
-  if (s.includes("webp")) return "WEBP";
-  if (s.includes("svg")) return "SVG";
-  return "PNG";
-}

@@ -2,6 +2,7 @@ import { jsPDF } from "jspdf";
 import { API_URL } from "./api";
 import { numberToWords } from "./invoice-utils";
 import { invoicePaymentLines, pickPaymentDetails } from "./payment-meta";
+import { createA4Pdf, docFontFamily, fitTextToWidth, pdfSplit, pdfText, pdfWidth, setDocFontFamily } from "./pdf-base";
 
 export interface PdfInvoiceLine {
   description?: string;
@@ -10,7 +11,7 @@ export interface PdfInvoiceLine {
   amount?: number | string;
 }
 
-/** BANK_TRANSFER → "Bank Transfer" (raw enum labels looked unfinished). */
+/** BANK_TRANSFER – "Bank Transfer" (raw enum labels looked unfinished). */
 const methodLabel = (m?: string | null): string =>
   m ? m.replace(/_/g, " ").toLowerCase().replace(/\b\w/g, (c) => c.toUpperCase()) : "—";
 
@@ -69,6 +70,14 @@ export interface PdfInvoice {
   shareUrl?: string | null;
   /** pre-rendered QR PNG data URL (built in buildInvoicePdfAsync) */
   qrDataUrl?: string | null;
+  /**
+   * Signer snapshot stored on the invoice itself. Takes precedence over the
+   * workspace branding, so replacing the signature never changes an invoice
+   * that was already issued.
+   */
+  signatureImageUrl?: string | null;
+  signerName?: string | null;
+  signerTitle?: string | null;
   projectBalance?: {
     value?: number | null;
     paid?: number | null;
@@ -99,48 +108,109 @@ export function fitImageBox(natW: number, natH: number, maxW: number, maxH: numb
   return { w: Math.max(natW * s, 0.5), h: Math.max(natH * s, 0.5) };
 }
 
-// ── Embedded body font (Bengali ৳ support) ─────────────────────────────
-// Helvetica (jsPDF built-in) has no U+09F3 glyph — amounts rendered as "ó".
-// Hind Siliguri is fetched once from /fonts, embedded per-document, and used
-// for the whole sheet so Latin + Bengali share one consistent typeface.
-// If loading fails (offline), BODY_FONT stays Helvetica and PDFs still build.
+// ── Embedded body fonts ───────────────────────────────────────────────
+// jsPDF only ships the 14 Helvetica faces, but this app renders in Inter (see
+// `--font-sans` in globals.css). A downloaded invoice therefore never matched
+// the sheet that was just approved on screen: different letters, different
+// widths, different rhythm. Inter is fetched once from /fonts and embedded in
+// the document; `useBodyFont` then points the document at it so drawing *and*
+// measuring agree.
+//
+// Hind Siliguri stays as the per-string fallback for Bengali text
+// (U+0980–U+09FF, which includes the ৳ sign Helvetica cannot draw at all).
+// If a fetch fails the builder degrades to Helvetica and still produces a
+// valid document — a missing font must never block an invoice.
 const TAKA_FONT = "hind-siliguri";
-let BODY_FONT: string = "helvetica";
+const INTER_FONT = "inter";
 let takaFontCache: { regular: string; bold: string } | null = null;
 let takaFontFailed = false;
+let interFontCache: { regular: string; bold: string; italic: string; bolditalic: string } | null = null;
+let interFontFailed = false;
 
-export async function ensurePdfFonts(): Promise<boolean> {
-  if (takaFontCache) return true;
-  if (takaFontFailed || typeof fetch === "undefined") return false;
+async function fetchFontBase64(file: string): Promise<string> {
+  const res = await fetch(file);
+  if (!res.ok) throw new Error(`${file} → ${res.status}`);
+  return arrayBufferToBase64(await res.arrayBuffer());
+}
+
+async function loadTakaFont(): Promise<void> {
+  if (takaFontCache || takaFontFailed) return;
   try {
-    const [reg, bold] = await Promise.all([
-      fetch("/fonts/HindSiliguri-Regular.ttf").then((r) => {
-        if (!r.ok) throw new Error("font 404");
-        return r.arrayBuffer();
-      }),
-      fetch("/fonts/HindSiliguri-Bold.ttf").then((r) => {
-        if (!r.ok) throw new Error("font 404");
-        return r.arrayBuffer();
-      }),
+    const [regular, bold] = await Promise.all([
+      fetchFontBase64("/fonts/HindSiliguri-Regular.ttf"),
+      fetchFontBase64("/fonts/HindSiliguri-Bold.ttf"),
     ]);
-    takaFontCache = { regular: arrayBufferToBase64(reg), bold: arrayBufferToBase64(bold) };
-    BODY_FONT = TAKA_FONT;
-    return true;
+    takaFontCache = { regular, bold };
   } catch {
     takaFontFailed = true;
-    return false;
   }
 }
 
+async function loadInterFont(): Promise<void> {
+  if (interFontCache || interFontFailed) return;
+  try {
+    const [regular, bold, italic, bolditalic] = await Promise.all([
+      fetchFontBase64("/fonts/Inter-Regular.ttf"),
+      fetchFontBase64("/fonts/Inter-Bold.ttf"),
+      fetchFontBase64("/fonts/Inter-Italic.ttf"),
+      fetchFontBase64("/fonts/Inter-BoldItalic.ttf"),
+    ]);
+    interFontCache = { regular, bold, italic, bolditalic };
+  } catch {
+    interFontFailed = true;
+  }
+}
+
+/**
+ * Every export needs Bengali/৳ coverage, and every export now sets its Latin
+ * copy in Inter so a downloaded sheet matches the screen. Both are fetched once
+ * and cached for the tab; a failure degrades to Helvetica + Hind rather than
+ * blocking the download.
+ */
+export async function ensurePdfFonts(): Promise<boolean> {
+  if (typeof fetch === "undefined") return !!takaFontCache;
+  await Promise.all([loadTakaFont(), loadInterFont()]);
+  return !!takaFontCache;
+}
+
 export function registerPdfFonts(doc: jsPDF): void {
-  if (!takaFontCache || (doc as any).__takaRegistered) return;
-  doc.addFileToVFS("HindSiliguri-Regular.ttf", takaFontCache.regular);
-  doc.addFileToVFS("HindSiliguri-Bold.ttf", takaFontCache.bold);
-  doc.addFont("HindSiliguri-Regular.ttf", TAKA_FONT, "normal");
-  doc.addFont("HindSiliguri-Regular.ttf", TAKA_FONT, "italic");
-  doc.addFont("HindSiliguri-Bold.ttf", TAKA_FONT, "bold");
-  doc.addFont("HindSiliguri-Bold.ttf", TAKA_FONT, "bolditalic");
-  (doc as any).__takaRegistered = true;
+  const flags = doc as { __takaRegistered?: boolean };
+  if (takaFontCache && !flags.__takaRegistered) {
+    doc.addFileToVFS("HindSiliguri-Regular.ttf", takaFontCache.regular);
+    doc.addFileToVFS("HindSiliguri-Bold.ttf", takaFontCache.bold);
+    doc.addFont("HindSiliguri-Regular.ttf", TAKA_FONT, "normal");
+    doc.addFont("HindSiliguri-Regular.ttf", TAKA_FONT, "italic");
+    doc.addFont("HindSiliguri-Bold.ttf", TAKA_FONT, "bold");
+    doc.addFont("HindSiliguri-Bold.ttf", TAKA_FONT, "bolditalic");
+    flags.__takaRegistered = true;
+  }
+}
+
+/**
+ * Point a document at the product typeface (Inter) and embed it.
+ *
+ * Deliberately separate from `registerPdfFonts`: jsPDF writes every registered
+ * font into the output, so a payslip or a report that never draws Inter must
+ * not pay for it. Only the invoice/receipt builders call this, and every later
+ * `pdfText`/`pdfWidth` call in this file follows the document — a fallback to
+ * Helvetica therefore stays internally consistent instead of mixing two
+ * families on one sheet.
+ */
+export function useBodyFont(doc: jsPDF): string {
+  const flags = doc as { __interRegistered?: boolean };
+  if (interFontCache && !flags.__interRegistered) {
+    doc.addFileToVFS("Inter-Regular.ttf", interFontCache.regular);
+    doc.addFileToVFS("Inter-Bold.ttf", interFontCache.bold);
+    doc.addFileToVFS("Inter-Italic.ttf", interFontCache.italic);
+    doc.addFileToVFS("Inter-BoldItalic.ttf", interFontCache.bolditalic);
+    doc.addFont("Inter-Regular.ttf", INTER_FONT, "normal");
+    doc.addFont("Inter-Bold.ttf", INTER_FONT, "bold");
+    doc.addFont("Inter-Italic.ttf", INTER_FONT, "italic");
+    doc.addFont("Inter-BoldItalic.ttf", INTER_FONT, "bolditalic");
+    flags.__interRegistered = true;
+  }
+  if (flags.__interRegistered) setDocFontFamily(doc, INTER_FONT);
+  return docFontFamily(doc);
 }
 
 export interface InvoiceBranding {
@@ -164,6 +234,28 @@ export interface InvoiceBranding {
   defaultCurrency?: string | null;
   defaultNotes?: string | null;
   defaultTerms?: string | null;
+}
+
+/**
+ * Merge the signer stored on the invoice over the live workspace branding.
+ *
+ * Invoices keep the signature they were created with, so a later upload only
+ * affects new documents. Invoices written before the snapshot columns existed
+ * have no values of their own and keep falling back to branding.
+ */
+export function applyInvoiceSigner(
+  branding: InvoiceBranding | null | undefined,
+  inv: { signatureImageUrl?: string | null; signerName?: string | null; signerTitle?: string | null } | null | undefined
+): InvoiceBranding | null | undefined {
+  if (!inv) return branding;
+  const { signatureImageUrl, signerName, signerTitle } = inv;
+  if (!signatureImageUrl && !signerName && !signerTitle) return branding;
+  return {
+    ...(branding ?? {}),
+    signatureImageUrl: signatureImageUrl ?? branding?.signatureImageUrl ?? null,
+    authorizedSignerName: signerName ?? branding?.authorizedSignerName ?? null,
+    authorizedSignerTitle: signerTitle ?? branding?.authorizedSignerTitle ?? null,
+  };
 }
 
 export function hexToRgb(hex: string): [number, number, number] | null {
@@ -248,9 +340,9 @@ function statusBadge(doc: jsPDF, statusRaw: string | null | undefined, rightX: n
   } else if (["SENT", "VIEWED", "PARTIALLY_PAID"].includes(s)) {
     bg = [254, 243, 199]; border = [252, 211, 77]; fg = [180, 83, 9]; label = "PENDING PAYMENT";
   }
-  doc.setFont(BODY_FONT, "bold");
+  doc.setFont(docFontFamily(doc), "bold");
   doc.setFontSize(7);
-  const labelW = doc.getTextWidth(label);
+  const labelW = pdfWidth(doc, label);
   const dotD = 1.8;
   const gap = 2.4;
   const padX = 4;
@@ -266,7 +358,7 @@ function statusBadge(doc: jsPDF, statusRaw: string | null | undefined, rightX: n
   const startX = x + (bw - contentW) / 2;
   doc.circle(startX + dotD / 2, y + bh / 2, dotD / 2, "F");
   doc.setTextColor(...fg);
-  doc.text(label, startX + dotD + gap, y + bh / 2 + 1.05);
+  pdfText(doc, label, startX + dotD + gap, y + bh / 2 + 1.05);
   return bh;
 }
 
@@ -274,7 +366,7 @@ function drawLogo(doc: jsPDF, branding: InvoiceBranding | null | undefined, appN
   const logoSource = branding?.logoBase64 ?? (branding?.logoDarkUrl?.startsWith("data:") ? branding.logoDarkUrl : null);
   if (logoSource) {
     try {
-      const fmt = detectImageFormat(logoSource);
+      const fmt = pdfImageFormat(logoSource);
       // preserve the logo's natural aspect ratio inside the 42×14 slot
       let w = 42;
       let h = 14;
@@ -292,14 +384,14 @@ function drawLogo(doc: jsPDF, branding: InvoiceBranding | null | undefined, appN
   }
   doc.setFillColor(...accent);
   doc.roundedRect(x, y, 8.5, 8.5, 2, 2, "F");
-  doc.setFont(BODY_FONT, "bold");
+  doc.setFont(docFontFamily(doc), "bold");
   doc.setFontSize(8);
   doc.setTextColor(255, 255, 255);
   const initials = appName.split(/\s+/).map((w) => w[0]).join("").slice(0, 2).toUpperCase() || "ZL";
-  doc.text(initials, x + 4.25, y + 5.8, { align: "center" });
+  pdfText(doc, initials, x + 4.25, y + 5.8, { align: "center" });
   doc.setFontSize(15);
   doc.setTextColor(...INK);
-  doc.text(appName, x + 11.5, y + 6.8);
+  pdfText(doc, appName, x + 11.5, y + 6.8);
   return y + 10;
 }
 
@@ -334,7 +426,7 @@ function drawSignatureBlock(
       }
       doc.addImage(
         sigSource,
-        detectImageFormat(sigSource),
+        pdfImageFormat(sigSource),
         x + (slotW - imgW) / 2,
         y,
         imgW,
@@ -354,7 +446,7 @@ function drawSignatureBlock(
       doc.setFont("times", "italic");
       doc.setFontSize(13);
       doc.setTextColor(37, 99, 235);
-      doc.text(signerName, x + slotW / 2, y + 5, { align: "center" });
+      pdfText(doc, signerName, x + slotW / 2, y + 5, { align: "center" });
       y += 8;
     }
   } else {
@@ -363,16 +455,16 @@ function drawSignatureBlock(
   doc.setDrawColor(...FAINTER);
   doc.setLineWidth(0.3);
   doc.line(x + 4, y + 1, x + slotW - 4, y + 1);
-  doc.setFont(BODY_FONT, "bold");
+  doc.setFont(docFontFamily(doc), "bold");
   doc.setFontSize(8);
   doc.setTextColor(...INK);
-  doc.text(signerName || branding?.appName?.trim() || "", x + slotW / 2, y + 5, {
+  pdfText(doc, signerName || branding?.appName?.trim() || "", x + slotW / 2, y + 5, {
     align: "center",
   });
-  doc.setFont(BODY_FONT, "normal");
+  doc.setFont(docFontFamily(doc), "normal");
   doc.setFontSize(7);
   doc.setTextColor(...FAINT);
-  doc.text(
+  pdfText(doc, 
     branding?.authorizedSignerTitle?.trim() || "Authorized Signature",
     x + slotW / 2,
     y + 8.5,
@@ -389,23 +481,29 @@ function stampFooters(doc: jsPDF, appName: string, addressLine: string, website:
     doc.setDrawColor(241, 245, 249);
     doc.setLineWidth(0.2);
     doc.line(M, PAGE_H - 12, RM, PAGE_H - 12);
-    doc.setFont(BODY_FONT, "normal");
+    doc.setFont(docFontFamily(doc), "normal");
     doc.setFontSize(7);
     doc.setTextColor(...FAINT);
-    doc.text(left.slice(0, 95), M, PAGE_H - 8);
-    doc.text(`Page ${i} of ${totalPages}`, RM, PAGE_H - 8, { align: "right" });
+    // Fit the brand/address line beside the page number instead of cutting it
+    // at a fixed character count (which used to slice words in half).
+    const pageLabel = `Page ${i} of ${totalPages}`;
+    const room = W - pdfWidth(doc, pageLabel) - 6;
+    pdfText(doc, fitTextToWidth(doc, left, room), M, PAGE_H - 8);
+    pdfText(doc, pageLabel, RM, PAGE_H - 8, { align: "right" });
     // brand credit line — centered, faint, clear of the content above
     doc.setFontSize(6.5);
     doc.setTextColor(...FAINTER);
-    doc.text(`Powered by Zoolyum OS${website ? ` • ${website}` : ""}`, PAGE_W / 2, PAGE_H - 4.6, { align: "center" });
+    pdfText(doc, `Powered by Zoolyum OS${website ? ` • ${website}` : ""}`, PAGE_W / 2, PAGE_H - 4.6, { align: "center" });
   }
 }
 
 export function buildInvoicePdf(inv: PdfInvoice, branding?: InvoiceBranding | null): jsPDF {
+  branding = applyInvoiceSigner(branding, inv);
   const style = inv.templateStyle || "modern-orange";
-  const doc = new jsPDF({ unit: "mm", format: "a4", compress: true });
+  const doc = createA4Pdf();
   registerPdfFonts(doc);
-  doc.setFont(BODY_FONT, "normal");
+  useBodyFont(doc);
+  doc.setFont(docFontFamily(doc), "normal");
   const accent = resolveAccent(branding, style);
   const appName = resolveAppName(branding);
   const sym = currencySymbol(inv.currency);
@@ -449,26 +547,26 @@ export function buildInvoicePdf(inv: PdfInvoice, branding?: InvoiceBranding | nu
     y = M;
     accentBar();
     y += 6;
-    doc.setFont(BODY_FONT, "bold");
+    doc.setFont(docFontFamily(doc), "bold");
     doc.setFontSize(8.5);
     doc.setTextColor(...FAINT);
-    doc.text(`Invoice ${inv.invoiceNumber} — continued`, M, y);
-    doc.setFont(BODY_FONT, "normal");
+    pdfText(doc, `Invoice ${inv.invoiceNumber} — continued`, M, y);
+    doc.setFont(docFontFamily(doc), "normal");
     y += 4;
   };
 
   /** Truncate a single-line label to a width, keeping an ellipsis. */
   const fitText = (text: string, maxW: number) => {
-    if (doc.getTextWidth(text) <= maxW) return text;
+    if (pdfWidth(doc, text) <= maxW) return text;
     let s = text;
-    while (s.length > 1 && doc.getTextWidth(`${s}…`) > maxW) s = s.slice(0, -1);
+    while (s.length > 1 && pdfWidth(doc, `${s}…`) > maxW) s = s.slice(0, -1);
     return `${s}…`;
   };
 
   /** Draw wrapped text right-aligned to `rightX`, returning the next baseline. */
   const rightLines = (text: string, maxW: number, rightX: number, yy: number, lead = 3.8) => {
-    for (const ln of doc.splitTextToSize(text, maxW)) {
-      doc.text(ln, rightX, yy, { align: "right" });
+    for (const ln of pdfSplit(doc, text, maxW)) {
+      pdfText(doc, ln, rightX, yy, { align: "right" });
       yy += lead;
     }
     return yy;
@@ -476,8 +574,8 @@ export function buildInvoicePdf(inv: PdfInvoice, branding?: InvoiceBranding | nu
 
   /** Draw wrapped text left-aligned from `leftX`, returning the next baseline. */
   const leftLines = (text: string, maxW: number, leftX: number, yy: number, lead = 3.8) => {
-    for (const ln of doc.splitTextToSize(text, maxW)) {
-      doc.text(ln, leftX, yy);
+    for (const ln of pdfSplit(doc, text, maxW)) {
+      pdfText(doc, ln, leftX, yy);
       yy += lead;
     }
     return yy;
@@ -490,22 +588,22 @@ export function buildInvoicePdf(inv: PdfInvoice, branding?: InvoiceBranding | nu
   const headerTop = y;
   const leftColW = 108;
   const leftBottom = drawLogo(doc, branding, appName, accent, M, y);
-  doc.setFont(BODY_FONT, "normal");
+  doc.setFont(docFontFamily(doc), "normal");
   doc.setFontSize(8);
   doc.setTextColor(...SLATE);
   let ly = Math.max(leftBottom, headerTop + 11);
   if (branding?.tagline) {
-    doc.setFont(BODY_FONT, "italic");
-    for (const ln of doc.splitTextToSize(branding.tagline, leftColW)) {
-      doc.text(ln, M, ly);
+    doc.setFont(docFontFamily(doc), "italic");
+    for (const ln of pdfSplit(doc, branding.tagline, leftColW)) {
+      pdfText(doc, ln, M, ly);
       ly += 3.8;
     }
-    doc.setFont(BODY_FONT, "normal");
+    doc.setFont(docFontFamily(doc), "normal");
   }
   const addrLine = [branding?.address, branding?.city, branding?.country].filter(Boolean).join(", ");
   if (addrLine) {
-    for (const ln of doc.splitTextToSize(addrLine, leftColW)) {
-      doc.text(ln, M, ly);
+    for (const ln of pdfSplit(doc, addrLine, leftColW)) {
+      pdfText(doc, ln, M, ly);
       ly += 3.8;
     }
   }
@@ -514,36 +612,36 @@ export function buildInvoicePdf(inv: PdfInvoice, branding?: InvoiceBranding | nu
     branding?.email ? `Email: ${branding.email}` : "",
   ].filter(Boolean).join("   •   ");
   if (contactBits) {
-    for (const ln of doc.splitTextToSize(contactBits, leftColW)) {
-      doc.text(ln, M, ly);
+    for (const ln of pdfSplit(doc, contactBits, leftColW)) {
+      pdfText(doc, ln, M, ly);
       ly += 3.8;
     }
   }
   const taxWeb = [branding?.taxId ? `Tax ID: ${branding.taxId}` : "", branding?.website].filter(Boolean).join("   •   ");
   if (taxWeb) {
-    for (const ln of doc.splitTextToSize(taxWeb, leftColW)) {
-      doc.text(ln, M, ly);
+    for (const ln of pdfSplit(doc, taxWeb, leftColW)) {
+      pdfText(doc, ln, M, ly);
       ly += 3.8;
     }
   }
 
   // Right column — every line shares the same right edge.
   const metaW = RM - (M + leftColW + 4);
-  doc.setFont(BODY_FONT, "bold");
+  doc.setFont(docFontFamily(doc), "bold");
   let numSize = 18;
   doc.setFontSize(numSize);
   const numText = `#${inv.invoiceNumber}`;
-  while (numSize > 9 && doc.getTextWidth(numText) > metaW) {
+  while (numSize > 9 && pdfWidth(doc, numText) > metaW) {
     numSize -= 0.5;
     doc.setFontSize(numSize);
   }
   doc.setTextColor(...accent);
-  doc.text(numText, RE, headerTop + 6.5, { align: "right" });
-  doc.setFont(BODY_FONT, "normal");
+  pdfText(doc, numText, RE, headerTop + 6.5, { align: "right" });
+  doc.setFont(docFontFamily(doc), "normal");
   doc.setFontSize(8.5);
   doc.setTextColor(...SLATE);
-  doc.text(`Issue Date: ${dateShort(inv.issueDate)}`, RE, headerTop + 12.5, { align: "right" });
-  doc.text(`Due Date: ${dateShort(inv.dueDate)}`, RE, headerTop + 17, { align: "right" });
+  pdfText(doc, `Issue Date: ${dateShort(inv.issueDate)}`, RE, headerTop + 12.5, { align: "right" });
+  pdfText(doc, `Due Date: ${dateShort(inv.dueDate)}`, RE, headerTop + 17, { align: "right" });
   const badgeH = statusBadge(doc, inv.status, RE, headerTop + 21);
 
   y = Math.max(ly, headerTop + 21 + badgeH) + 4;
@@ -556,49 +654,49 @@ export function buildInvoicePdf(inv: PdfInvoice, branding?: InvoiceBranding | nu
   const secY = y;
   const payColW = 72;
   const clientColW = W - payColW - 12;
-  doc.setFont(BODY_FONT, "bold");
+  doc.setFont(docFontFamily(doc), "bold");
   doc.setFontSize(7.5);
   doc.setTextColor(...accent);
-  doc.text("BILLED TO / CLIENT", M, secY);
+  pdfText(doc, "BILLED TO / CLIENT", M, secY);
 
-  doc.setFont(BODY_FONT, "bold");
+  doc.setFont(docFontFamily(doc), "bold");
   doc.setFontSize(10.5);
   doc.setTextColor(...INK);
   let cy = secY + 5.5;
-  for (const ln of doc.splitTextToSize(inv.client?.companyName || "Valued Client", clientColW).slice(0, 2)) {
-    doc.text(ln, M, cy);
+  for (const ln of pdfSplit(doc, inv.client?.companyName || "Valued Client", clientColW).slice(0, 2)) {
+    pdfText(doc, ln, M, cy);
     cy += 4.8;
   }
-  doc.setFont(BODY_FONT, "normal");
+  doc.setFont(docFontFamily(doc), "normal");
   doc.setFontSize(8);
   doc.setTextColor(...SLATE);
   for (const c of (inv.client?.contacts ?? []).slice(0, 3)) {
     const parts = [c.name, c.phone, c.email].filter(Boolean).join("  •  ");
     if (!parts) continue;
-    for (const ln of doc.splitTextToSize(parts, clientColW)) {
-      doc.text(ln, M, cy);
+    for (const ln of pdfSplit(doc, parts, clientColW)) {
+      pdfText(doc, ln, M, cy);
       cy += 3.8;
     }
   }
   if (inv.client?.address) {
-    for (const ln of doc.splitTextToSize(inv.client.address, clientColW)) {
-      doc.text(ln, M, cy);
+    for (const ln of pdfSplit(doc, inv.client.address, clientColW)) {
+      pdfText(doc, ln, M, cy);
       cy += 3.8;
     }
   }
   if (inv.client?.taxId) {
     doc.setFontSize(7.5);
     doc.setTextColor(...FAINT);
-    for (const ln of doc.splitTextToSize(`Tax ID: ${inv.client.taxId}`, clientColW)) {
-      doc.text(ln, M, cy);
+    for (const ln of pdfSplit(doc, `Tax ID: ${inv.client.taxId}`, clientColW)) {
+      pdfText(doc, ln, M, cy);
       cy += 3.8;
     }
   }
   if (inv.project?.name) {
     doc.setFontSize(8);
     doc.setTextColor(...SLATE);
-    for (const ln of doc.splitTextToSize(`Project: ${inv.project.name}`, clientColW)) {
-      doc.text(ln, M, cy);
+    for (const ln of pdfSplit(doc, `Project: ${inv.project.name}`, clientColW)) {
+      pdfText(doc, ln, M, cy);
       cy += 3.8;
     }
   }
@@ -628,13 +726,13 @@ export function buildInvoicePdf(inv: PdfInvoice, branding?: InvoiceBranding | nu
       doc.line(M, y + hh, RM, y + hh);
       doc.setTextColor(...SLATE);
     }
-    doc.setFont(BODY_FONT, "bold");
+    doc.setFont(docFontFamily(doc), "bold");
     doc.setFontSize(7.5);
-    doc.text("#", xNum + colNumW / 2, y + 5.3, { align: "center" });
-    doc.text("ITEM & DESCRIPTION", xDesc + 3, y + 5.3);
-    doc.text("QTY", xQty + colQtyW / 2, y + 5.3, { align: "center" });
-    doc.text(`RATE (${sym})`, xRate + colRateW - 3, y + 5.3, { align: "right" });
-    doc.text(`AMOUNT (${sym})`, RE, y + 5.3, { align: "right" });
+    pdfText(doc, "#", xNum + colNumW / 2, y + 5.3, { align: "center" });
+    pdfText(doc, "ITEM & DESCRIPTION", xDesc + 3, y + 5.3);
+    pdfText(doc, "QTY", xQty + colQtyW / 2, y + 5.3, { align: "center" });
+    pdfText(doc, `RATE (${sym})`, xRate + colRateW - 3, y + 5.3, { align: "right" });
+    pdfText(doc, `AMOUNT (${sym})`, RE, y + 5.3, { align: "right" });
     y += hh;
   };
 
@@ -643,9 +741,9 @@ export function buildInvoicePdf(inv: PdfInvoice, branding?: InvoiceBranding | nu
   const items = inv.lineItems ?? [];
   const lineH = 4.3;
   items.forEach((item, index) => {
-    doc.setFont(BODY_FONT, "normal");
+    doc.setFont(docFontFamily(doc), "normal");
     doc.setFontSize(8.5);
-    const descLines = doc.splitTextToSize(item.description || "Service / Product", colDescW - 6);
+    const descLines = pdfSplit(doc, item.description || "Service / Product", colDescW - 6);
     const rowH = Math.max(8, descLines.length * lineH + 3.4);
     if (y + rowH > PAGE_H - 26) {
       continuation();
@@ -665,20 +763,20 @@ export function buildInvoicePdf(inv: PdfInvoice, branding?: InvoiceBranding | nu
     const firstBaseline = y + (rowH - textBlockH) / 2 + 2.9;
     doc.setFontSize(8);
     doc.setTextColor(...FAINT);
-    doc.text(String(index + 1), xNum + colNumW / 2, firstBaseline, { align: "center" });
+    pdfText(doc, String(index + 1), xNum + colNumW / 2, firstBaseline, { align: "center" });
     doc.setFontSize(8.5);
     doc.setTextColor(...INK);
     let dlY = firstBaseline;
     for (const ln of descLines) {
-      doc.text(ln, xDesc + 3, dlY);
+      pdfText(doc, ln, xDesc + 3, dlY);
       dlY += lineH;
     }
     doc.setTextColor(51, 65, 85);
-    doc.text(String(item.quantity ?? 1), xQty + colQtyW / 2, firstBaseline, { align: "center" });
-    doc.text(money2(item.unitPrice), xRate + colRateW - 3, firstBaseline, { align: "right" });
-    doc.setFont(BODY_FONT, "bold");
+    pdfText(doc, String(item.quantity ?? 1), xQty + colQtyW / 2, firstBaseline, { align: "center" });
+    pdfText(doc, money2(item.unitPrice), xRate + colRateW - 3, firstBaseline, { align: "right" });
+    doc.setFont(docFontFamily(doc), "bold");
     doc.setTextColor(...INK);
-    doc.text(money2(item.amount), RE, firstBaseline, { align: "right" });
+    pdfText(doc, money2(item.amount), RE, firstBaseline, { align: "right" });
     y += rowH;
   });
 
@@ -706,51 +804,51 @@ export function buildInvoicePdf(inv: PdfInvoice, branding?: InvoiceBranding | nu
     doc.setDrawColor(226, 232, 240);
     doc.setLineWidth(0.28);
     doc.roundedRect(bx, by, bw, payBoxH, 2, 2, "FD");
-    doc.setFont(BODY_FONT, "bold");
+    doc.setFont(docFontFamily(doc), "bold");
     doc.setFontSize(7.5);
     doc.setTextColor(...accent);
-    doc.text("PAYMENT HISTORY & INSTALLMENTS", bx + 3.5, by + 5.6);
+    pdfText(doc, "PAYMENT HISTORY & INSTALLMENTS", bx + 3.5, by + 5.6);
     let pY = by + 10.4;
     payments.forEach((p, i) => {
       const rec = `#${p.referenceId || `${inv.invoiceNumber}-P${i + 1}`}`;
-      doc.setFont(BODY_FONT, "bold");
+      doc.setFont(docFontFamily(doc), "bold");
       doc.setFontSize(7.2);
       doc.setTextColor(30, 41, 59);
       const left = fitText(rec, 26);
-      doc.text(left, bx + 3.5, pY);
-      const tagX = bx + 3.5 + doc.getTextWidth(left);
-      doc.setFont(BODY_FONT, "normal");
+      pdfText(doc, left, bx + 3.5, pY);
+      const tagX = bx + 3.5 + pdfWidth(doc, left);
+      doc.setFont(docFontFamily(doc), "normal");
       doc.setFontSize(6.8);
       doc.setTextColor(...FAINT);
       const meta = ` (${dateShort(p.paymentDate)}) • ${methodLabel(p.paymentMethod)}`;
-      doc.text(fitText(meta, bw - (tagX - bx) - 30), tagX, pY);
-      doc.setFont(BODY_FONT, "bold");
+      pdfText(doc, fitText(meta, bw - (tagX - bx) - 30), tagX, pY);
+      doc.setFont(docFontFamily(doc), "bold");
       doc.setFontSize(7.2);
       doc.setTextColor(16, 185, 129);
-      doc.text(`${sym} ${money2(p.amount)}`, bx + bw - 3.5, pY, { align: "right" });
+      pdfText(doc, `${sym} ${money2(p.amount)}`, bx + bw - 3.5, pY, { align: "right" });
       pY += 4.8;
     });
   }
 
   const totRow = (k: string, v: string, color: [number, number, number] = INK) => {
-    doc.setFont(BODY_FONT, "normal");
+    doc.setFont(docFontFamily(doc), "normal");
     doc.setFontSize(8.5);
     doc.setTextColor(...SLATE);
-    doc.text(k, totalsL, totY);
-    doc.setFont(BODY_FONT, "bold");
+    pdfText(doc, k, totalsL, totY);
+    doc.setFont(docFontFamily(doc), "bold");
     doc.setTextColor(...color);
-    doc.text(v, RE, totY, { align: "right" });
+    pdfText(doc, v, RE, totY, { align: "right" });
     totY += 4.8;
   };
   totRow("Subtotal:", `${sym} ${money2(t.subtotal)}`);
   if (t.tax > 0) totRow(`VAT / Tax (${num(inv.taxRate)}%):`, `+ ${sym} ${money2(t.tax)}`);
   if (t.discount > 0) {
-    doc.setFont(BODY_FONT, "normal");
+    doc.setFont(docFontFamily(doc), "normal");
     doc.setFontSize(8.5);
     doc.setTextColor(16, 185, 129);
-    doc.text(`Discount (${num(inv.discountRate)}%):`, totalsL, totY);
-    doc.setFont(BODY_FONT, "bold");
-    doc.text(`- ${sym} ${money2(t.discount)}`, RE, totY, { align: "right" });
+    pdfText(doc, `Discount (${num(inv.discountRate)}%):`, totalsL, totY);
+    doc.setFont(docFontFamily(doc), "bold");
+    pdfText(doc, `- ${sym} ${money2(t.discount)}`, RE, totY, { align: "right" });
     totY += 4.8;
   }
   if (t.shipping > 0) totRow("Shipping / Delivery:", `+ ${sym} ${money2(t.shipping)}`);
@@ -759,24 +857,24 @@ export function buildInvoicePdf(inv: PdfInvoice, branding?: InvoiceBranding | nu
   doc.setLineWidth(0.35);
   doc.line(totalsL, totY - 2.2, RE, totY - 2.2);
   totY += 4.2;
-  doc.setFont(BODY_FONT, "bold");
+  doc.setFont(docFontFamily(doc), "bold");
   doc.setFontSize(10.5);
   doc.setTextColor(...accent);
-  doc.text("Grand Total:", totalsL, totY);
+  pdfText(doc, "Grand Total:", totalsL, totY);
   doc.setFontSize(11);
-  doc.text(`${sym} ${money2(t.grand)}`, RE, totY, { align: "right" });
+  pdfText(doc, `${sym} ${money2(t.grand)}`, RE, totY, { align: "right" });
   totY += 5.8;
   if (t.paid > 0) {
-    doc.setFont(BODY_FONT, "normal");
+    doc.setFont(docFontFamily(doc), "normal");
     doc.setFontSize(8.5);
     doc.setTextColor(16, 185, 129);
-    doc.text("Paid Amount:", totalsL, totY);
-    doc.setFont(BODY_FONT, "bold");
-    doc.text(`${sym} ${money2(t.paid)}`, RE, totY, { align: "right" });
+    pdfText(doc, "Paid Amount:", totalsL, totY);
+    doc.setFont(docFontFamily(doc), "bold");
+    pdfText(doc, `${sym} ${money2(t.paid)}`, RE, totY, { align: "right" });
     totY += 4.6;
     doc.setTextColor(220, 38, 38);
-    doc.text("Balance Due:", totalsL, totY);
-    doc.text(`${sym} ${money2(t.due)}`, RE, totY, { align: "right" });
+    pdfText(doc, "Balance Due:", totalsL, totY);
+    pdfText(doc, `${sym} ${money2(t.due)}`, RE, totY, { align: "right" });
     totY += 5;
   }
 
@@ -788,9 +886,9 @@ export function buildInvoicePdf(inv: PdfInvoice, branding?: InvoiceBranding | nu
     const pbInvoices = (pb.invoices ?? []).slice(0, 5);
     const pbPayments = (pb.payments ?? []).slice(0, 5);
     const innerW = W - 12;
-    doc.setFont(BODY_FONT, "normal");
+    doc.setFont(docFontFamily(doc), "normal");
     doc.setFontSize(6.6);
-    const titleLines = pbInvoices.map((it: any) => (it.title ? doc.splitTextToSize(String(it.title), innerW).slice(0, 2) : []));
+    const titleLines = pbInvoices.map((it: any) => (it.title ? pdfSplit(doc, String(it.title), innerW).slice(0, 2) : []));
     const titleH = titleLines.reduce((n: number, l: string[]) => n + l.length * 3.3, 0);
     const bodyH = 21 + pbInvoices.length * 4.4 + titleH + pbPayments.length * 4.4;
     if (afterTotalsY + bodyH > PAGE_H - 24) {
@@ -810,10 +908,10 @@ export function buildInvoicePdf(inv: PdfInvoice, branding?: InvoiceBranding | nu
     doc.setLineWidth(0.3);
     doc.roundedRect(bx, by, bw, bodyH, 2, 2, "FD");
 
-    doc.setFont(BODY_FONT, "bold");
+    doc.setFont(docFontFamily(doc), "bold");
     doc.setFontSize(7.5);
     doc.setTextColor(...accent);
-    doc.text(`PROJECT STATEMENT — ${String(pb.project.name ?? "Project").toUpperCase()}`, bx + 4, by + 5.6);
+    pdfText(doc, `PROJECT STATEMENT — ${String(pb.project.name ?? "Project").toUpperCase()}`, bx + 4, by + 5.6);
 
     // Three summary figures on one row, all sharing the same baseline.
     const summary = [
@@ -824,14 +922,14 @@ export function buildInvoicePdf(inv: PdfInvoice, branding?: InvoiceBranding | nu
     const colW = (bw - 8) / 3;
     summary.forEach((c, i) => {
       const cx = bx + 4 + i * colW;
-      doc.setFont(BODY_FONT, "normal");
+      doc.setFont(docFontFamily(doc), "normal");
       doc.setFontSize(6.6);
       doc.setTextColor(...FAINT);
-      doc.text(c.k, cx, by + 10.8);
-      doc.setFont(BODY_FONT, "bold");
+      pdfText(doc, c.k, cx, by + 10.8);
+      doc.setFont(docFontFamily(doc), "bold");
       doc.setFontSize(9);
       doc.setTextColor(...c.tone);
-      doc.text(c.v, cx, by + 15.2);
+      pdfText(doc, c.v, cx, by + 15.2);
     });
 
     let pbY = by + 19.6;
@@ -842,32 +940,32 @@ export function buildInvoicePdf(inv: PdfInvoice, branding?: InvoiceBranding | nu
       pbY += 2.4;
     }
     pbInvoices.forEach((it: any, i: number) => {
-      doc.setFont(BODY_FONT, "normal");
+      doc.setFont(docFontFamily(doc), "normal");
       doc.setFontSize(7.2);
       doc.setTextColor(...SLATE);
-      doc.text(`${it.invoiceNumber ?? ""}${it.invoiceType === "ADVANCE" ? " · Advance" : ""} · ${String(it.status ?? "").replace(/_/g, " ")}`, bx + 4, pbY);
-      doc.setFont(BODY_FONT, "bold");
+      pdfText(doc, `${it.invoiceNumber ?? ""}${it.invoiceType === "ADVANCE" ? " · Advance" : ""} · ${String(it.status ?? "").replace(/_/g, " ")}`, bx + 4, pbY);
+      doc.setFont(docFontFamily(doc), "bold");
       doc.setTextColor(...INK);
-      doc.text(`${sym} ${money2(it.amount)}`, RE, pbY, { align: "right" });
+      pdfText(doc, `${sym} ${money2(it.amount)}`, RE, pbY, { align: "right" });
       pbY += 4.4;
       if (titleLines[i]?.length) {
-        doc.setFont(BODY_FONT, "normal");
+        doc.setFont(docFontFamily(doc), "normal");
         doc.setFontSize(6.6);
         doc.setTextColor(148, 163, 184);
         for (const ln of titleLines[i]) {
-          doc.text(ln, bx + 4, pbY);
+          pdfText(doc, ln, bx + 4, pbY);
           pbY += 3.3;
         }
       }
     });
     for (const p of pbPayments) {
-      doc.setFont(BODY_FONT, "normal");
+      doc.setFont(docFontFamily(doc), "normal");
       doc.setFontSize(7.2);
       doc.setTextColor(...FAINT);
-      doc.text(`${p.invoiceNumber ?? ""} · ${dateShort(p.paymentDate)}`, bx + 4, pbY);
-      doc.setFont(BODY_FONT, "bold");
+      pdfText(doc, `${p.invoiceNumber ?? ""} · ${dateShort(p.paymentDate)}`, bx + 4, pbY);
+      doc.setFont(docFontFamily(doc), "bold");
       doc.setTextColor(5, 150, 105);
-      doc.text(`${sym} ${money2(p.amount)}`, RE, pbY, { align: "right" });
+      pdfText(doc, `${sym} ${money2(p.amount)}`, RE, pbY, { align: "right" });
       pbY += 4.4;
     }
     afterTotalsY = by + bodyH + 4;
@@ -876,12 +974,12 @@ export function buildInvoicePdf(inv: PdfInvoice, branding?: InvoiceBranding | nu
 
   // ── Amount in words ──────────────────────────────────────────────────
   const words = numberToWords(t.grand, inv.currency ?? "BDT");
-  doc.setFont(BODY_FONT, "bold");
+  doc.setFont(docFontFamily(doc), "bold");
   doc.setFontSize(8.5);
   const inWordsLabel = "In Words:";
-  const inWordsLabelW = doc.getTextWidth(inWordsLabel);
-  doc.setFont(BODY_FONT, "italic");
-  const wordLines = doc.splitTextToSize(words, W - inWordsLabelW - 12).slice(0, 4);
+  const inWordsLabelW = pdfWidth(doc, inWordsLabel);
+  doc.setFont(docFontFamily(doc), "italic");
+  const wordLines = pdfSplit(doc, words, W - inWordsLabelW - 12).slice(0, 4);
   const inWordsH = Math.max(10, 6.4 + wordLines.length * 4);
   if (y + inWordsH + 4 > PAGE_H - 20) continuation();
   if (dark) {
@@ -894,15 +992,15 @@ export function buildInvoicePdf(inv: PdfInvoice, branding?: InvoiceBranding | nu
   doc.setLineWidth(0.25);
   doc.roundedRect(M, y, W, inWordsH, 1.5, 1.5, "FD");
   const wordsBaseline = y + 6.4;
-  doc.setFont(BODY_FONT, "bold");
+  doc.setFont(docFontFamily(doc), "bold");
   doc.setFontSize(8.5);
   doc.setTextColor(...accent);
-  doc.text(inWordsLabel, M + 3.5, wordsBaseline);
-  doc.setFont(BODY_FONT, "italic");
+  pdfText(doc, inWordsLabel, M + 3.5, wordsBaseline);
+  doc.setFont(docFontFamily(doc), "italic");
   doc.setTextColor(30, 41, 59);
   let wY = wordsBaseline;
   for (const ln of wordLines) {
-    doc.text(ln, M + 3.5 + inWordsLabelW + 3, wY);
+    pdfText(doc, ln, M + 3.5 + inWordsLabelW + 3, wY);
     wY += 4;
   }
   y += inWordsH + 2;
@@ -910,25 +1008,25 @@ export function buildInvoicePdf(inv: PdfInvoice, branding?: InvoiceBranding | nu
   // ── Payment instructions (bottom left, plain text) ───────────────────
   const payLines = invoicePaymentLines((inv as any).paymentAccounts, pay);
   const payTextW = 112;
-  doc.setFont(BODY_FONT, "normal");
+  doc.setFont(docFontFamily(doc), "normal");
   doc.setFontSize(7.6);
   doc.setTextColor(...SLATE);
   const payWrapped: string[] = [];
   for (const line of (payLines.length ? payLines : ["Please transfer the balance and quote the reference below."])) {
-    payWrapped.push(...(doc.splitTextToSize(line, payTextW) as string[]).slice(0, 3));
+    payWrapped.push(...(pdfSplit(doc, line, payTextW) as string[]).slice(0, 3));
   }
   payWrapped.push(`Ref: Invoice #${inv.invoiceNumber}`);
   const payH = 9 + payWrapped.length * 3.7;
   if (y + payH + 4 > PAGE_H - 20) continuation();
-  doc.setFont(BODY_FONT, "bold");
+  doc.setFont(docFontFamily(doc), "bold");
   doc.setFontSize(7.6);
   doc.setTextColor(...accent);
-  doc.text("PAYMENT INSTRUCTIONS", M, y + 4);
-  doc.setFont(BODY_FONT, "normal");
+  pdfText(doc, "PAYMENT INSTRUCTIONS", M, y + 4);
+  doc.setFont(docFontFamily(doc), "normal");
   doc.setTextColor(...SLATE);
   let piY = y + 8;
   for (const ln of payWrapped) {
-    doc.text(ln, M, piY);
+    pdfText(doc, ln, M, piY);
     piY += 3.7;
   }
   y = piY + 1;
@@ -940,10 +1038,10 @@ export function buildInvoicePdf(inv: PdfInvoice, branding?: InvoiceBranding | nu
   const notesStr = inv.notes || branding?.defaultNotes;
   const hasQr = !!inv.qrDataUrl;
   const termsW = hasQr ? 92 : 112;
-  doc.setFont(BODY_FONT, "normal");
+  doc.setFont(docFontFamily(doc), "normal");
   doc.setFontSize(7.5);
-  const termLines: string[] = termsStr ? doc.splitTextToSize(termsStr, termsW).slice(0, 40) : [];
-  const noteLines: string[] = notesStr ? doc.splitTextToSize(notesStr, termsW).slice(0, 40) : [];
+  const termLines: string[] = termsStr ? pdfSplit(doc, termsStr, termsW).slice(0, 40) : [];
+  const noteLines: string[] = notesStr ? pdfSplit(doc, notesStr, termsW).slice(0, 40) : [];
   const termsH =
     (termLines.length ? 7.4 + termLines.length * 3.6 : 0) +
     (noteLines.length ? (termLines.length ? 1.8 : 0) + 7.4 + noteLines.length * 3.6 : 0);
@@ -965,32 +1063,32 @@ export function buildInvoicePdf(inv: PdfInvoice, branding?: InvoiceBranding | nu
 
   if (termLines.length || noteLines.length) {
     let tY = contentTop;
-    doc.setFont(BODY_FONT, "bold");
+    doc.setFont(docFontFamily(doc), "bold");
     doc.setFontSize(8);
     doc.setTextColor(...accent);
     if (termLines.length) {
-      doc.text("TERMS & CONDITIONS", M, tY + 3.2);
+      pdfText(doc, "TERMS & CONDITIONS", M, tY + 3.2);
       tY += 7.4;
-      doc.setFont(BODY_FONT, "normal");
+      doc.setFont(docFontFamily(doc), "normal");
       doc.setFontSize(7.5);
       doc.setTextColor(...SLATE);
       for (const ln of termLines) {
-        doc.text(ln, M, tY);
+        pdfText(doc, ln, M, tY);
         tY += 3.6;
       }
     }
     if (noteLines.length) {
       if (termLines.length) tY += 1.8;
-      doc.setFont(BODY_FONT, "bold");
+      doc.setFont(docFontFamily(doc), "bold");
       doc.setFontSize(8);
       doc.setTextColor(...accent);
-      doc.text("NOTES", M, tY + 3.2);
+      pdfText(doc, "NOTES", M, tY + 3.2);
       tY += 7.4;
-      doc.setFont(BODY_FONT, "normal");
+      doc.setFont(docFontFamily(doc), "normal");
       doc.setFontSize(7.5);
       doc.setTextColor(...FAINT);
       for (const ln of noteLines) {
-        doc.text(ln, M, tY);
+        pdfText(doc, ln, M, tY);
         tY += 3.6;
       }
     }
@@ -1008,10 +1106,10 @@ export function buildInvoicePdf(inv: PdfInvoice, branding?: InvoiceBranding | nu
     } catch {
       /* QR is decorative — never break the invoice */
     }
-    doc.setFont(BODY_FONT, "normal");
+    doc.setFont(docFontFamily(doc), "normal");
     doc.setFontSize(6.5);
     doc.setTextColor(...FAINT);
-    doc.text("Scan to view invoice", qrX + qrS / 2, contentTop + qrS + 3.5, { align: "center" });
+    pdfText(doc, "Scan to view invoice", qrX + qrS / 2, contentTop + qrS + 3.5, { align: "center" });
   }
   drawSignatureBlock(doc, branding, sigX, contentTop, sigW);
 
@@ -1025,9 +1123,12 @@ export function buildReceiptPdf(
   payment: PdfPayment & { index?: number },
   branding?: InvoiceBranding | null
 ): jsPDF {
+  branding = applyInvoiceSigner(branding, inv);
   const style = inv.templateStyle || "modern-orange";
-  const doc = new jsPDF({ unit: "mm", format: "a4", compress: true });
-  registerPdfFonts(doc); doc.setFont(BODY_FONT, "normal");
+  const doc = createA4Pdf();
+  registerPdfFonts(doc);
+  useBodyFont(doc);
+  doc.setFont(docFontFamily(doc), "normal");
   const accent = resolveAccent(branding, style);
   const appName = resolveAppName(branding);
   const sym = currencySymbol(inv.currency);
@@ -1040,15 +1141,15 @@ export function buildReceiptPdf(
   doc.roundedRect(M, y, W, 1.8, 0.9, 0.9, "F");
   y += 5;
   drawLogo(doc, branding, appName, accent, M, y);
-  doc.setFont(BODY_FONT, "bold");
+  doc.setFont(docFontFamily(doc), "bold");
   doc.setFontSize(18);
   doc.setTextColor(...accent);
-  doc.text("PAYMENT RECEIPT", RE, y + 6, { align: "right" });
-  doc.setFont(BODY_FONT, "normal");
+  pdfText(doc, "PAYMENT RECEIPT", RE, y + 6, { align: "right" });
+  doc.setFont(docFontFamily(doc), "normal");
   doc.setFontSize(8.5);
   doc.setTextColor(...SLATE);
-  doc.text(`Receipt: ${receiptNo}`, RE, y + 12, { align: "right" });
-  doc.text(`Date: ${dateShort(payment.paymentDate)}`, RE, y + 16.5, { align: "right" });
+  pdfText(doc, `Receipt: ${receiptNo}`, RE, y + 12, { align: "right" });
+  pdfText(doc, `Date: ${dateShort(payment.paymentDate)}`, RE, y + 16.5, { align: "right" });
   statusBadge(doc, "PAID", RE, y + 20);
   y += 32;
   doc.setDrawColor(228, 228, 231);
@@ -1056,19 +1157,19 @@ export function buildReceiptPdf(
   y += 6;
 
   const box = (k: string, v: string) => {
-    doc.setFont(BODY_FONT, "normal");
+    doc.setFont(docFontFamily(doc), "normal");
     doc.setFontSize(8.5);
     doc.setTextColor(...SLATE);
-    doc.text(k, M, y);
-    doc.setFont(BODY_FONT, "bold");
+    pdfText(doc, k, M, y);
+    doc.setFont(docFontFamily(doc), "bold");
     doc.setTextColor(...INK);
-    doc.text(v, M + 52, y);
+    pdfText(doc, v, M + 52, y);
     y += 5.5;
   };
-  doc.setFont(BODY_FONT, "bold");
+  doc.setFont(docFontFamily(doc), "bold");
   doc.setFontSize(8);
   doc.setTextColor(...accent);
-  doc.text("RECEIPT DETAILS", M, y);
+  pdfText(doc, "RECEIPT DETAILS", M, y);
   y += 5;
   box("Received from:", inv.client?.companyName ?? "—");
   box("Invoice:", `#${inv.invoiceNumber}  (Total ${sym} ${money2(t.grand)})`);
@@ -1077,12 +1178,12 @@ export function buildReceiptPdf(
   if (payment.notes) box("Note:", String(payment.notes).slice(0, 80));
   y += 2;
 
-  doc.setFont(BODY_FONT, "italic");
+  doc.setFont(docFontFamily(doc), "italic");
   doc.setFontSize(9);
   doc.setTextColor(30, 41, 59);
   const words = numberToWords(num(payment.amount), inv.currency ?? "BDT");
-  const split = doc.splitTextToSize(`In Words: ${words}`, W);
-  doc.text(split, M, y);
+  const split = pdfSplit(doc, `In Words: ${words}`, W);
+  pdfText(doc, split, M, y);
   y += split.length * 4.5 + 6;
 
   // Signature block — pinned toward the page bottom so it always sits
@@ -1111,12 +1212,66 @@ function arrayBufferToBase64(buf: ArrayBuffer): string {
   return btoa(binary);
 }
 
-function detectImageFormat(urlOrMime: string): string {
-  const s = urlOrMime.toLowerCase();
-  if (s.includes("jpeg") || s.includes("jpg")) return "JPEG";
-  if (s.includes("svg")) return "SVG";
-  if (s.includes("webp")) return "WEBP";
+/**
+ * Which jsPDF image reader to use for a source.
+ *
+ * Read the data-URL header / file extension rather than substring-matching the
+ * whole string: a base64 payload is thousands of random letters and "webp" or
+ * "jpg" turn up in it by chance, which used to send a PNG down the WebP path
+ * (and, since jsPDF's WebP reader has no alpha, painted it black).
+ */
+export function pdfImageFormat(src: string): string {
+  const dataUrl = /^data:image\/([a-z0-9.+-]+)/i.exec(src);
+  const mime = (dataUrl?.[1] ?? "").toLowerCase();
+  const kind = mime || (src.split(/[?#]/)[0].split(".").pop() ?? "").toLowerCase();
+  if (kind === "jpeg" || kind === "jpg") return "JPEG";
+  if (kind === "svg" || kind === "svg+xml") return "SVG";
+  if (kind === "webp") return "WEBP";
   return "PNG";
+}
+
+function loadImageElement(src: string): Promise<HTMLImageElement> {
+  return new Promise((resolve, reject) => {
+    const img = new Image();
+    img.onload = () => resolve(img);
+    img.onerror = () => reject(new Error("image decode failed"));
+    img.src = src;
+  });
+}
+
+/**
+ * Redraw a bitmap on a white canvas and hand back a PNG data URL.
+ *
+ * jsPDF cannot embed WebP: it decodes the pixels itself and then pushes them
+ * through its JPEG encoder, which has no alpha channel. Every transparent pixel
+ * reaches the PDF as solid black, so an uploaded signature (transparent PNG or
+ * WebP) printed as a black rectangle. Compositing on white first keeps the ink,
+ * drops the transparency, and gives jsPDF a lossless PNG to embed.
+ *
+ * The canvas is capped at 2000 px on the long edge — far above the ~300 dpi a
+ * 42 mm logo needs — so a 6000 px upload cannot bloat every invoice.
+ */
+export async function preparePdfImage(dataUrl: string): Promise<string> {
+  if (typeof document === "undefined" || !dataUrl.startsWith("data:image/")) return dataUrl;
+  if (dataUrl.startsWith("data:image/svg")) return dataUrl; // keep vectors vector
+  try {
+    const img = await loadImageElement(dataUrl);
+    const nw = img.naturalWidth || img.width;
+    const nh = img.naturalHeight || img.height;
+    if (!nw || !nh) return dataUrl;
+    const scale = Math.min(1, 2000 / Math.max(nw, nh));
+    const canvas = document.createElement("canvas");
+    canvas.width = Math.max(1, Math.round(nw * scale));
+    canvas.height = Math.max(1, Math.round(nh * scale));
+    const ctx = canvas.getContext("2d");
+    if (!ctx) return dataUrl;
+    ctx.fillStyle = "#ffffff";
+    ctx.fillRect(0, 0, canvas.width, canvas.height);
+    ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+    return canvas.toDataURL("image/png");
+  } catch {
+    return dataUrl;
+  }
 }
 
 function resolveLogoFetchUrl(url: string): string {
@@ -1130,7 +1285,7 @@ async function fetchAsDataUrl(url: string): Promise<string | null> {
     if (!res.ok) throw new Error(`fetch ${res.status}`);
     const contentType = res.headers.get("content-type") ?? "";
     const buf = await res.arrayBuffer();
-    const fmt = detectImageFormat(url + " " + contentType);
+    const fmt = pdfImageFormat(contentType.startsWith("image/") ? `data:${contentType}` : url);
     const mime = fmt === "JPEG" ? "image/jpeg" : fmt === "SVG" ? "image/svg+xml" : fmt === "WEBP" ? "image/webp" : "image/png";
     return `data:${mime};base64,${arrayBufferToBase64(buf)}`;
   } catch {
@@ -1142,17 +1297,32 @@ export async function resolveBrandingImages(branding?: InvoiceBranding | null): 
   if (!branding) return branding;
   const needLogo = branding.logoDarkUrl && !branding.logoBase64 && !branding.logoDarkUrl.startsWith("data:");
   const needSig = branding.signatureImageUrl && !branding.signatureBase64 && !branding.signatureImageUrl.startsWith("data:");
-  if (!needLogo && !needSig) return branding;
   const [logoBase64, signatureBase64] = await Promise.all([
     needLogo ? fetchAsDataUrl(branding.logoDarkUrl!) : Promise.resolve(branding.logoBase64 ?? null),
     needSig ? fetchAsDataUrl(branding.signatureImageUrl!) : Promise.resolve(branding.signatureBase64 ?? null),
   ]);
-  return { ...branding, logoBase64: logoBase64 ?? branding.logoBase64, signatureBase64: signatureBase64 ?? branding.signatureBase64 };
+  // A signature uploaded straight onto the invoice row arrives as a data URL on
+  // `signatureImageUrl`, never as `signatureBase64`.
+  const signatureRaw =
+    signatureBase64 ?? (branding.signatureImageUrl?.startsWith("data:") ? branding.signatureImageUrl : null);
+  // Normalise every bitmap, not only the ones we just fetched: a caller may
+  // hand us a base64 WebP directly, and that is the case that prints black.
+  const [logoFlat, signatureFlat] = await Promise.all([
+    logoBase64 ? preparePdfImage(logoBase64) : Promise.resolve(null),
+    signatureRaw ? preparePdfImage(signatureRaw) : Promise.resolve(null),
+  ]);
+  return {
+    ...branding,
+    logoBase64: logoFlat ?? logoBase64,
+    signatureBase64: signatureFlat ?? signatureBase64,
+  };
 }
 
 export async function buildInvoicePdfAsync(inv: PdfInvoice, branding?: InvoiceBranding | null): Promise<jsPDF> {
   await ensurePdfFonts();
-  const withImages = await resolveBrandingImages(branding);
+  // Merge before resolving images, otherwise an invoice-specific signature URL
+  // would never be fetched into a data URL and would silently not print.
+  const withImages = await resolveBrandingImages(applyInvoiceSigner(branding, inv));
   let qrDataUrl: string | null = null;
   if (inv.shareUrl) {
     try {

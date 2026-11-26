@@ -1,8 +1,16 @@
 "use client";
 
 import { jsPDF } from "jspdf";
-import { ensurePdfFonts, registerPdfFonts, hexToRgb } from "./invoice-pdf";
+import {
+  ensurePdfFonts,
+  hexToRgb,
+  pdfImageFormat,
+  preparePdfImage,
+  registerPdfFonts,
+  useBodyFont,
+} from "./invoice-pdf";
 import { dhakaDay } from "./calendar-date";
+import { createA4Pdf, docFontFamily, pdfSplit, pdfText, pdfWidth } from "./pdf-base";
 
 type Lang = "EN" | "BN";
 
@@ -156,7 +164,7 @@ function periodLabel(from: string, to: string): string {
   if (from.slice(0, 7) === to.slice(0, 7)) {
     return new Date(`${from}T00:00:00Z`).toLocaleDateString("en-US", { month: "long", year: "numeric", timeZone: "UTC" });
   }
-  return `${from} → ${to}`;
+  return `${from} – ${to}`;
 }
 
 /**
@@ -169,12 +177,16 @@ export async function buildCalendarPlanPdf(
   opts?: { language?: Lang; primaryColor?: string; appName?: string; logoBase64?: string | null; clientName?: string }
 ): Promise<jsPDF> {
   const lang: Lang = opts?.language === "BN" ? "BN" : "EN";
-  if (lang === "BN") await ensurePdfFonts().catch(() => false);
+  await ensurePdfFonts().catch(() => false);
   const t = COPY[lang];
 
-  const doc = new jsPDF({ unit: "mm", format: "a4" });
+  const doc = createA4Pdf({ compress: false });
   registerPdfFonts(doc);
-  const font = lang === "BN" ? "hind-siliguri" : "helvetica";
+  // Inter for Latin copy and numerals (matches the screen); Bengali strings
+  // still fall back to Hind Siliguri per string, so a BN plan keeps its glyphs.
+  useBodyFont(doc);
+  const font = docFontFamily(doc);
+  const logo = opts?.logoBase64 ? await preparePdfImage(opts.logoBase64) : null;
   const setFont = (style: "normal" | "bold" = "normal") => doc.setFont(font, style);
   const pv = (v?: string | null) => (lang === "BN" ? PRETTY_BN[v ?? ""] ?? pretty(v) : pretty(v));
 
@@ -197,17 +209,17 @@ export async function buildCalendarPlanPdf(
     setFont("normal");
     doc.setFontSize(7.5);
     doc.setTextColor(140, 140, 150);
-    doc.text(`${opts?.appName ?? "Zoolyum OS"} · ${t.generated} ${new Date().toLocaleString("en-GB")}`, M, PAGE_H - 8);
-    doc.text(`${t.page} ${page}`, 210 - M, PAGE_H - 8, { align: "right" });
+    pdfText(doc, `${opts?.appName ?? "Zoolyum OS"} · ${t.generated} ${new Date().toLocaleString("en-GB")}`, M, PAGE_H - 8);
+    pdfText(doc, `${t.page} ${page}`, 210 - M, PAGE_H - 8, { align: "right" });
     doc.setTextColor(30, 30, 40);
   };
 
   // ── Cover band ─────────────────────────────────────────────────────
   doc.setFillColor(pr, pg, pb);
   doc.rect(0, 0, 210, 34, "F");
-  if (opts?.logoBase64) {
+  if (logo) {
     try {
-      doc.addImage(opts.logoBase64, "PNG", M, 8, 16, 16);
+      doc.addImage(logo, pdfImageFormat(logo), M, 8, 16, 16);
     } catch {
       /* logo format unsupported — text still carries the brand */
     }
@@ -216,13 +228,13 @@ export async function buildCalendarPlanPdf(
   doc.setFontSize(15);
   doc.setTextColor(255, 255, 255);
   const coverTitle = clientName && clientName !== "—" ? `${clientName} — ${t.plan}` : t.plan;
-  doc.text(coverTitle, M + (opts?.logoBase64 ? 20 : 0), 15);
+  pdfText(doc, coverTitle, M + (logo ? 20 : 0), 15);
   setFont("normal");
   doc.setFontSize(9.5);
-  doc.text(`${t.period}: ${periodLabel(from, to)}`, M + (opts?.logoBase64 ? 20 : 0), 22);
+  pdfText(doc, `${t.period}: ${periodLabel(from, to)}`, M + (logo ? 20 : 0), 22);
   doc.setFontSize(8);
-  doc.text(`${t.prepared}: ${plan.createdBy?.name ?? plan.createdByName ?? "Project team"} · v${plan.version ?? 1}`, M + (opts?.logoBase64 ? 20 : 0), 28);
-  doc.text(`${from} → ${to}`, 210 - M, 22, { align: "right" });
+  pdfText(doc, `${t.prepared}: ${plan.createdBy?.name ?? plan.createdByName ?? "Project team"} · v${plan.version ?? 1}`, M + (logo ? 20 : 0), 28);
+  pdfText(doc, `${from} – ${to}`, 210 - M, 22, { align: "right" });
   doc.setTextColor(30, 30, 40);
 
   let y = 44;
@@ -242,11 +254,11 @@ export async function buildCalendarPlanPdf(
     setFont("normal");
     doc.setFontSize(7.5);
     doc.setTextColor(120, 120, 132);
-    doc.text(label.toUpperCase(), x + 3, y + 6);
+    pdfText(doc, label.toUpperCase(), x + 3, y + 6);
     setFont("bold");
     doc.setFontSize(14);
     doc.setTextColor(30, 30, 40);
-    doc.text(String(value), x + 3, y + 14);
+    pdfText(doc, String(value), x + 3, y + 14);
   });
   y += 26;
 
@@ -256,7 +268,7 @@ export async function buildCalendarPlanPdf(
   if (Object.keys(byPlatform).length || Object.keys(targets).length) {
     setFont("bold");
     doc.setFontSize(10.5);
-    doc.text(t.platformMix, M, y);
+    pdfText(doc, t.platformMix, M, y);
     y += 4;
     const rows = [...new Set([...Object.keys(byPlatform), ...Object.keys(targets)])];
     const colW = [70, 30, 30];
@@ -265,17 +277,17 @@ export async function buildCalendarPlanPdf(
     setFont("bold");
     doc.setFontSize(7.5);
     doc.setTextColor(110, 110, 122);
-    doc.text(t.platform, M + 2, y + 4.6);
-    doc.text(t.count, M + colW[0] + 2, y + 4.6);
-    doc.text(t.target, M + colW[0] + colW[1] + 2, y + 4.6);
+    pdfText(doc, t.platform, M + 2, y + 4.6);
+    pdfText(doc, t.count, M + colW[0] + 2, y + 4.6);
+    pdfText(doc, t.target, M + colW[0] + colW[1] + 2, y + 4.6);
     y += 7;
     setFont("normal");
     doc.setTextColor(40, 40, 50);
     doc.setFontSize(8);
     for (const p of rows) {
-      doc.text(pretty(p), M + 2, y + 4.2);
-      doc.text(String(byPlatform[p] ?? 0), M + colW[0] + 2, y + 4.2);
-      doc.text(targets[p] != null ? String(targets[p]) : "—", M + colW[0] + colW[1] + 2, y + 4.2);
+      pdfText(doc, pretty(p), M + 2, y + 4.2);
+      pdfText(doc, String(byPlatform[p] ?? 0), M + colW[0] + 2, y + 4.2);
+      pdfText(doc, targets[p] != null ? String(targets[p]) : "—", M + colW[0] + colW[1] + 2, y + 4.2);
       y += 6;
       doc.setDrawColor(232, 232, 238);
       doc.line(M, y - 1, M + W, y - 1);
@@ -299,7 +311,7 @@ export async function buildCalendarPlanPdf(
       [t.status, 152],
       [t.approval, 176],
     ] as [string, number][];
-    for (const [label, x] of cols) doc.text(label, M + x, y + 4.6);
+    for (const [label, x] of cols) pdfText(doc, label, M + x, y + 4.6);
     y += 7;
     doc.setTextColor(40, 40, 50);
   };
@@ -316,7 +328,7 @@ export async function buildCalendarPlanPdf(
   doc.setFontSize(10.5);
   doc.setTextColor(30, 30, 40);
   ensureSpace(14);
-  doc.text(t.schedule, M, y);
+  pdfText(doc, t.schedule, M, y);
   y += 5;
   ensureSpace(10);
   drawHead();
@@ -328,7 +340,7 @@ export async function buildCalendarPlanPdf(
   if (!scheduled.length) {
     setFont("normal");
     doc.setFontSize(8.5);
-    doc.text(t.none, M + 2, y + 5);
+    pdfText(doc, t.none, M + 2, y + 5);
     y += 10;
   }
 
@@ -336,22 +348,22 @@ export async function buildCalendarPlanPdf(
     ensureSpace(8);
     setFont("normal");
     doc.setFontSize(7.6);
-    const titleLines = doc.splitTextToSize(it.title ?? "", 58) as string[];
+    const titleLines = pdfSplit(doc, it.title ?? "", 58) as string[];
     const hasPlatforms = Array.isArray(it.platforms) && it.platforms.length > 0;
     const rowH = Math.max(6, titleLines.length * 3.4 + 2.4 + (hasPlatforms ? 3.4 : 0));
     ensureSpace(rowH);
-    doc.text(String(it.date ?? "").slice(5), M + 2, y + 4.2);
-    doc.text(it.time ?? "All day", M + 22, y + 4.2);
-    doc.text(titleLines, M + 36, y + 4.2);
-    doc.text(pv(it.source), M + 96, y + 4.2);
-    doc.text(doc.splitTextToSize(it.owner || "—", 28) as string[], M + 122, y + 4.2);
-    doc.text(pv(it.status), M + 152, y + 4.2);
-    doc.text(pv(it.approval), M + 176, y + 4.2);
+    pdfText(doc, String(it.date ?? "").slice(5), M + 2, y + 4.2);
+    pdfText(doc, it.time ?? "All day", M + 22, y + 4.2);
+    pdfText(doc, titleLines, M + 36, y + 4.2);
+    pdfText(doc, pv(it.source), M + 96, y + 4.2);
+    pdfText(doc, pdfSplit(doc, it.owner || "—", 28) as string[], M + 122, y + 4.2);
+    pdfText(doc, pv(it.status), M + 152, y + 4.2);
+    pdfText(doc, pv(it.approval), M + 176, y + 4.2);
     // Platforms sit under the title so the row stays readable.
     if (hasPlatforms) {
       doc.setFontSize(6.4);
       doc.setTextColor(120, 120, 132);
-      doc.text(it.platforms.map((p: string) => pretty(p)).join(" · "), M + 36, y + 8.4);
+      pdfText(doc, it.platforms.map((p: string) => pretty(p)).join(" · "), M + 36, y + 8.4);
       doc.setTextColor(40, 40, 50);
     }
     y += rowH;
@@ -365,14 +377,14 @@ export async function buildCalendarPlanPdf(
     y += 4;
     setFont("bold");
     doc.setFontSize(9.5);
-    doc.text(t.notes, M, y);
+    pdfText(doc, t.notes, M, y);
     y += 4;
     setFont("normal");
     doc.setFontSize(8);
-    const lines = doc.splitTextToSize(plan.notes, W) as string[];
+    const lines = pdfSplit(doc, plan.notes, W) as string[];
     for (const line of lines) {
       ensureSpace(5);
-      doc.text(line, M, y + 3);
+      pdfText(doc, line, M, y + 3);
       y += 4.4;
     }
   }
@@ -382,33 +394,36 @@ export async function buildCalendarPlanPdf(
   y += 8;
   setFont("bold");
   doc.setFontSize(9);
-  doc.text(t.signoff, M, y);
+  pdfText(doc, t.signoff, M, y);
   y += 6;
   setFont("normal");
   doc.setFontSize(7.5);
   doc.setDrawColor(200, 200, 208);
   doc.line(M, y + 8, M + 60, y + 8);
-  doc.text(t.name, M, y + 6);
+  pdfText(doc, t.name, M, y + 6);
   doc.line(M + 70, y + 8, M + 120, y + 8);
-  doc.text(t.signature, M + 70, y + 6);
+  pdfText(doc, t.signature, M + 70, y + 6);
   doc.line(M + 130, y + 8, M + 170, y + 8);
-  doc.text(t.dateLine, M + 130, y + 6);
+  pdfText(doc, t.dateLine, M + 130, y + 6);
 
   footer();
   return doc;
 }
 
 /** Plan vs actual sheet — the accountability half of the monthly report. */
-export function buildVariancePdf(
+export async function buildVariancePdf(
   variance: any,
   plan: any,
   opts?: { language?: Lang; primaryColor?: string; clientName?: string }
-): jsPDF {
+): Promise<jsPDF> {
   const lang: Lang = opts?.language === "BN" ? "BN" : "EN";
   const t = COPY[lang];
-  const doc = new jsPDF({ unit: "mm", format: "a4" });
+  await ensurePdfFonts().catch(() => false);
+  const doc = createA4Pdf({ compress: false });
   registerPdfFonts(doc);
-  const font = lang === "BN" ? "hind-siliguri" : "helvetica";
+  // Same typography as the plan sheet: Inter for Latin, Hind for Bengali.
+  useBodyFont(doc);
+  const font = docFontFamily(doc);
   doc.setFont(font, "normal");
   const pv = (v?: string | null) => (lang === "BN" ? PRETTY_BN[v ?? ""] ?? pretty(v) : pretty(v));
   const primary = hexToRgb(opts?.primaryColor ?? "") ?? [124, 58, 237];
@@ -420,20 +435,20 @@ export function buildVariancePdf(
   doc.setTextColor(255, 255, 255);
   doc.setFont(font, "bold");
   doc.setFontSize(14);
-  doc.text(`${opts?.clientName ?? ""} — ${t.variance}`.trim(), M, 14);
+  pdfText(doc, `${opts?.clientName ?? ""} — ${t.variance}`.trim(), M, 14);
   doc.setFont(font, "normal");
   doc.setFontSize(9);
-  doc.text(plan?.title ?? "", M, 21);
+  pdfText(doc, plan?.title ?? "", M, 21);
   doc.setTextColor(30, 30, 40);
 
   let y = 42;
   doc.setFont(font, "bold");
   doc.setFontSize(10);
-  doc.text(plan?.title ?? "", M, y);
+  pdfText(doc, plan?.title ?? "", M, y);
   y += 6;
   doc.setFont(font, "normal");
   doc.setFontSize(8);
-  doc.text(`${t.period}: ${dhakaDay(variance?.plan?.periodStart)} → ${dhakaDay(variance?.plan?.periodEnd)}`, M, y);
+  pdfText(doc, `${t.period}: ${dhakaDay(variance?.plan?.periodStart)} – ${dhakaDay(variance?.plan?.periodEnd)}`, M, y);
   y += 8;
 
   const metrics: [string, any, any][] = [
@@ -449,17 +464,17 @@ export function buildVariancePdf(
   doc.setFont(font, "bold");
   doc.setFontSize(7.5);
   doc.setTextColor(110, 110, 122);
-  doc.text(t.metric, M + 2, y + 4.6);
-  doc.text(t.planned, M + 70, y + 4.6);
-  doc.text(t.actual, M + 120, y + 4.6);
+  pdfText(doc, t.metric, M + 2, y + 4.6);
+  pdfText(doc, t.planned, M + 70, y + 4.6);
+  pdfText(doc, t.actual, M + 120, y + 4.6);
   y += 7;
   doc.setTextColor(40, 40, 50);
   doc.setFont(font, "normal");
   doc.setFontSize(8);
   for (const [m, p, a] of metrics) {
-    doc.text(String(m), M + 2, y + 4.2);
-    doc.text(String(p), M + 70, y + 4.2);
-    doc.text(String(a), M + 120, y + 4.2);
+    pdfText(doc, String(m), M + 2, y + 4.2);
+    pdfText(doc, String(p), M + 70, y + 4.2);
+    pdfText(doc, String(a), M + 120, y + 4.2);
     y += 6;
     doc.setDrawColor(235, 235, 240);
     doc.line(M, y - 1, M + W, y - 1);
@@ -469,14 +484,14 @@ export function buildVariancePdf(
     y += 8;
     doc.setFont(font, "bold");
     doc.setFontSize(9.5);
-    doc.text(t.slipped, M, y);
+    pdfText(doc, t.slipped, M, y);
     y += 6;
     doc.setFontSize(7.5);
     doc.setTextColor(110, 110, 122);
-    doc.text(t.title, M + 2, y);
-    doc.text(t.date, M + 96, y);
-    doc.text(t.actual, M + 126, y);
-    doc.text(t.reason, M + 158, y);
+    pdfText(doc, t.title, M + 2, y);
+    pdfText(doc, t.date, M + 96, y);
+    pdfText(doc, t.actual, M + 126, y);
+    pdfText(doc, t.reason, M + 158, y);
     y += 4;
     doc.setTextColor(40, 40, 50);
     doc.setFont(font, "normal");
@@ -485,10 +500,10 @@ export function buildVariancePdf(
         doc.addPage();
         y = 18;
       }
-      doc.text(doc.splitTextToSize(s.title ?? "", 88) as string[], M + 2, y + 3);
-      doc.text(pv(s.actual), M + 96, y + 3);
-      doc.text(String(s.reason ?? ""), M + 126, y + 3);
-      doc.text(String(s.actualDay ?? s.actual ?? ""), M + 158, y + 3);
+      pdfText(doc, pdfSplit(doc, s.title ?? "", 88) as string[], M + 2, y + 3);
+      pdfText(doc, pv(s.actual), M + 96, y + 3);
+      pdfText(doc, String(s.reason ?? ""), M + 126, y + 3);
+      pdfText(doc, String(s.actualDay ?? s.actual ?? ""), M + 158, y + 3);
       y += 6;
       doc.setDrawColor(238, 238, 242);
       doc.line(M, y - 1.5, M + W, y - 1.5);
@@ -497,7 +512,7 @@ export function buildVariancePdf(
 
   doc.setFontSize(7.5);
   doc.setTextColor(140, 140, 150);
-  doc.text(`${t.generated} ${new Date().toLocaleString("en-GB")}`, M, 289);
+  pdfText(doc, `${t.generated} ${new Date().toLocaleString("en-GB")}`, M, 289);
   return doc;
 }
 

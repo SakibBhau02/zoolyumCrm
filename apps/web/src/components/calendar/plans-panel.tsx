@@ -151,9 +151,9 @@ export function PlansPanel({ clients }: { clients: CalendarClient[] }) {
     }
   };
 
-  const exportVariancePdf = () => {
+  const exportVariancePdf = async () => {
     if (!variance || !detail) return;
-    const doc = buildVariancePdf(variance, detail, {
+    const doc = await buildVariancePdf(variance, detail, {
       language: (detail.language as "EN" | "BN") ?? "EN",
       clientName: detail.client?.companyName,
     });

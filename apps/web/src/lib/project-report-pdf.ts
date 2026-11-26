@@ -3,14 +3,17 @@ import {
   ensurePdfFonts,
   fitImageBox,
   hexToRgb,
+  pdfImageFormat,
   registerPdfFonts,
   resolveBrandingImages,
+  useBodyFont,
   type InvoiceBranding,
 } from "./invoice-pdf";
 import type { ProjectReport, ReportDeliverableItem } from "./types";
+import { createA4Pdf, docFontFamily, fitTextToWidth, pdfSplit, pdfText, pdfWidth } from "./pdf-base";
 
 /**
- * Project progress report → A4 PDF.
+ * Project progress report – A4 PDF.
  *
  * Built from the report's stored snapshot, never from live data: what the
  * screen showed is what the client receives, even months later.
@@ -36,20 +39,7 @@ const KIND_LABEL: Record<string, string> = {
   OTHER: "Other",
 };
 
-function detectFormat(urlOrMime: string): string {
-  const s = urlOrMime.toLowerCase();
-  if (s.includes("jpeg") || s.includes("jpg")) return "JPEG";
-  if (s.includes("webp")) return "WEBP";
-  if (s.includes("svg")) return "SVG";
-  return "PNG";
-}
-
 const num = (v: unknown) => (Number.isFinite(Number(v)) ? Number(v) : 0);
-const money = (currency: string, v: unknown) =>
-  `${currency === "BDT" ? "BDT " : `${currency} `}${num(v).toLocaleString("en-US", {
-    minimumFractionDigits: 2,
-    maximumFractionDigits: 2,
-  })}`;
 const day = (v: unknown) =>
   v
     ? new Date(v as string).toLocaleDateString("en-GB", {
@@ -63,16 +53,6 @@ const shortDay = (v: unknown) =>
     ? new Date(v as string).toLocaleDateString("en-GB", { day: "2-digit", month: "short" })
     : "—";
 
-function groupLabel(
-  item: ReportDeliverableItem,
-  groupBy: string | null | undefined
-): string {
-  if (groupBy === "KIND") return KIND_LABEL[item.kind ?? "OTHER"] ?? "Other";
-  if (groupBy === "OWNER") return item.ownerName ?? "Unassigned";
-  if (groupBy === "NONE") return "All deliverables";
-  return item.campaignName ?? "No campaign";
-}
-
 export async function buildProjectReportPdf(
   report: ProjectReport,
   project: {
@@ -80,10 +60,16 @@ export async function buildProjectReportPdf(
     clientName?: string | null;
     currency?: string | null;
     pmName?: string | null;
+    uid?: string | null;
+    status?: string | null;
+    category?: string | null;
+    startDate?: string | Date | null;
+    targetEndDate?: string | Date | null;
+    value?: number | string | null;
   },
   opts?: { branding?: InvoiceBranding | null }
 ): Promise<jsPDF> {
-  const fontsLoaded = await ensurePdfFonts();
+  await ensurePdfFonts();
   // Branding is a nicety: a broken logo URL must never block the report.
   let withImages: InvoiceBranding | null | undefined = null;
   if (opts?.branding) {
@@ -93,112 +79,218 @@ export async function buildProjectReportPdf(
       withImages = null;
     }
   }
-  const font = fontsLoaded ? "hind-siliguri" : "helvetica";
   const accent: [number, number, number] =
     (withImages?.primaryColor && hexToRgb(withImages.primaryColor)) || [124, 58, 237];
-  const currency = String(project.currency ?? "BDT");
 
-  const doc = new jsPDF({ unit: "mm", format: "a4", compress: true });
+  const doc = createA4Pdf();
   registerPdfFonts(doc);
+  // Inter for Latin copy (matches the screen), Hind Siliguri per Bengali string.
+  useBodyFont(doc);
+  const font = docFontFamily(doc);
   doc.setFont(font, "normal");
 
   let y = M;
 
-  // ── header ────────────────────────────────────────────────────────
-  doc.setFillColor(...accent);
-  doc.roundedRect(M, y, W, 1.8, 0.9, 0.9, "F");
-  y += 6;
-
-  // Company logo when the branding row has one — same rule as the invoice sheet.
+  // ── our company identity ───────────────────────────────────────────────────
   const logo =
     withImages?.logoBase64 ??
     (withImages?.logoDarkUrl?.startsWith("data:") ? withImages.logoDarkUrl : null);
+  const companyName = withImages?.appName?.trim() || "Zoolyum OS";
+  let brandX = M + 11;
   if (logo) {
     try {
-      let w = 34;
-      let h = 10;
+      let w = 30;
+      let h = 9;
       try {
         const props = doc.getImageProperties(logo);
-        const fit = fitImageBox(props.width, props.height, 34, 10);
+        const fit = fitImageBox(props.width, props.height, 30, 9);
         w = fit.w;
         h = fit.h;
       } catch {}
-      doc.addImage(logo, detectFormat(logo), M, y + (10 - h) / 2, w, h);
-      y += 12;
+      doc.addImage(logo, pdfImageFormat(logo), M, y + (9 - h) / 2, w, h);
+      brandX = M + 35;
     } catch {
-      y += 2;
+      brandX = M + 11;
+    }
+  }
+  if (!logo || brandX === M + 11) {
+    doc.setFillColor(...accent);
+    doc.roundedRect(M, y, 7.5, 7.5, 1.8, 1.8, "F");
+    doc.setFont(font, "bold");
+    doc.setFontSize(7);
+    doc.setTextColor(255, 255, 255);
+    pdfText(doc, "ZO", M + 3.75, y + 5.2, { align: "center" });
+  }
+
+  doc.setFont(font, "bold");
+  doc.setFontSize(10);
+  doc.setTextColor(...INK);
+  pdfText(doc, companyName, brandX, y + 4.2);
+
+  const addressLine = [withImages?.address, withImages?.city, withImages?.country]
+    .filter(Boolean)
+    .join(", ");
+  const contactLine = [
+    withImages?.phone ? `Phone: ${withImages.phone}` : null,
+    withImages?.email ? `Email: ${withImages.email}` : null,
+    withImages?.website,
+  ]
+    .filter(Boolean)
+    .join("   ·   ");
+
+  let infoY = y + 7.4;
+  doc.setFont(font, "normal");
+  doc.setFontSize(6.2);
+  doc.setTextColor(...FAINT);
+  if (addressLine) {
+    const line = pdfSplit(doc, addressLine, W - (brandX - M) - 28)[0];
+    if (line) {
+      pdfText(doc, String(line), brandX, infoY);
+      infoY += 2.8;
+    }
+  }
+  if (contactLine) {
+    const line = pdfSplit(doc, contactLine, W - (brandX - M) - 28)[0];
+    if (line) {
+      pdfText(doc, String(line), brandX, infoY);
+      infoY += 2.8;
     }
   }
 
-  if (!logo) {
-    doc.setFillColor(...accent);
-    doc.roundedRect(M, y, 8.5, 8.5, 2, 2, "F");
-    doc.setFont(font, "bold");
-    doc.setFontSize(8);
-    doc.setTextColor(255, 255, 255);
-    doc.text("ZO", M + 4.25, y + 5.8, { align: "center" });
-    doc.setFontSize(13);
-    doc.setTextColor(...INK);
-    doc.text(withImages?.appName ?? "Zoolyum OS", M + 11.5, y + 6);
-  }
-
   doc.setFont(font, "bold");
-  doc.setFontSize(14);
-  doc.setTextColor(...accent);
-  doc.text("PROJECT REPORT", RM, y + 4, { align: "right" });
-  doc.setFont(font, "normal");
-  doc.setFontSize(8);
-  doc.setTextColor(...SLATE);
-  doc.text(`${day(report.periodStart)} — ${day(report.periodEnd)}`, RM, y + 9, {
-    align: "right",
-  });
-  y += 14;
-
-  doc.setDrawColor(...LINE);
-  doc.setLineWidth(0.3);
-  doc.line(M, y, RM, y);
-  y += 6;
-
-  // ── title block ───────────────────────────────────────────────────
-  doc.setFont(font, "bold");
-  doc.setFontSize(13);
-  doc.setTextColor(...INK);
-  const titleLines = doc.splitTextToSize(String(report.title ?? "Progress report"), W).slice(0, 2);
-  titleLines.forEach((line: string, i: number) => doc.text(line, M, y + i * 5.6));
-  y += titleLines.length * 5.6 + 1.5;
-
-  doc.setFont(font, "normal");
-  doc.setFontSize(8.5);
-  doc.setTextColor(...SLATE);
-  doc.text(
-    [project.name, project.clientName].filter(Boolean).join("  •  "),
-    M,
-    y
-  );
-  y += 4.2;
   doc.setFontSize(7.5);
+  doc.setTextColor(...accent);
+  pdfText(doc, "PROJECT REPORT", RM, y + 4.2, { align: "right" });
+  doc.setFont(font, "normal");
+  doc.setFontSize(6.2);
   doc.setTextColor(...FAINT);
-  doc.text(
-    [
-      project.pmName ? `PM: ${project.pmName}` : null,
-      report.campaignLabel ? `Campaign: ${report.campaignLabel}` : null,
-      `Generated ${day(report.createdAt)}`,
-    ]
-      .filter(Boolean)
-      .join("  •  "),
-    M,
-    y
-  );
-  y += 7;
+  pdfText(doc, `Generated ${day(report.createdAt)}`, RM, y + 7.6, { align: "right" });
+  y = Math.max(y + 12.5, infoY + 1.5);
 
-  // ── summary cards ─────────────────────────────────────────────────
+  // ── hero band with the overall project value ──────────────────────────────
+  const heroH = 24;
+  doc.setFillColor(...accent);
+  doc.roundedRect(M, y, W, heroH, 2.8, 2.8, "F");
+
+  const projectValue = num(
+    (project as { value?: unknown }).value ?? null
+  );
+  const hasValue = projectValue > 0;
+  const valueW = hasValue ? 50 : 0;
+
+  doc.setFont(font, "bold");
+  doc.setFontSize(6.3);
+  doc.setTextColor(255, 255, 255);
+  pdfText(doc, 
+    `PROGRESS REPORT  ·  ${String(report.status ?? "DRAFT").toUpperCase()}`,
+    M + 4.5,
+    y + 4.9
+  );
+
+  const titleLines = doc
+    .splitTextToSize(String(report.title ?? "Progress report"), W - 9 - valueW)
+    .slice(0, 2);
+  doc.setFontSize(13.5);
+  titleLines.forEach((line: string, i: number) => pdfText(doc, line, M + 4.5, y + 10.8 + i * 5.4));
+
+  doc.setFont(font, "normal");
+  doc.setFontSize(7.4);
+  pdfText(doc, 
+    `${day(report.periodStart)}  –  ${day(report.periodEnd)}${
+      report.campaignLabel ? `   ·   ${report.campaignLabel}` : ""
+    }`,
+    M + 4.5,
+    y + heroH - 3.2
+  );
+
+  if (hasValue) {
+    doc.setDrawColor(255, 255, 255);
+    doc.setLineWidth(0.2);
+    doc.line(RM - valueW - 2, y + 5, RM - valueW - 2, y + heroH - 5);
+    doc.setFont(font, "normal");
+    doc.setFontSize(5.8);
+    doc.setTextColor(255, 255, 255);
+    pdfText(doc, "PROJECT VALUE", RM - 4.5, y + 7.2, { align: "right" });
+    doc.setFont(font, "bold");
+    doc.setFontSize(12);
+    pdfText(doc, 
+      `${String((project as { currency?: string | null }).currency ?? "BDT")} ${projectValue.toLocaleString(
+        "en-US",
+        { maximumFractionDigits: 0 }
+      )}`,
+      RM - 4.5,
+      y + 13.8,
+      { align: "right" }
+    );
+    doc.setFont(font, "normal");
+    doc.setFontSize(5.6);
+    pdfText(doc, "contract value", RM - 4.5, y + 17.8, { align: "right" });
+  }
+  y += heroH + 3.5;
+
+  // ── project brief ──────────────────────────────────────────────────────────
+  const projectCardH = 15.5;
+  doc.setFillColor(...CARD_BG);
+  doc.setDrawColor(226, 232, 240);
+  doc.roundedRect(M, y, W, projectCardH, 1.8, 1.8, "FD");
+
+  const projectFields: { label: string; value: string }[] = [
+    {
+      label: "PROJECT",
+      value: `${project.name}${project.uid ? `  ·  ${project.uid}` : ""}`,
+    },
+    { label: "CLIENT", value: project.clientName || "—" },
+    {
+      label: "STATUS",
+      value: [project.status, project.category].filter(Boolean).join("  ·  ") || "—",
+    },
+    {
+      label: "TIMELINE",
+      value: `${project.startDate ? day(project.startDate) : "—"}  –  ${
+        project.targetEndDate ? day(project.targetEndDate) : "—"
+      }`,
+    },
+    { label: "PROJECT LEAD", value: project.pmName || "—" },
+    {
+      label: "COMMITTED",
+      value: `${num(report.summary?.total ?? 0)} deliverable(s)  ·  ${num(
+        report.summary?.shoots?.count ?? 0
+      )} shoot day(s)`,
+    },
+  ];
+  const fieldW = (W - 8) / 3;
+  projectFields.forEach((field, i) => {
+    const col = i % 3;
+    const row = Math.floor(i / 3);
+    const fx = M + 4 + col * fieldW;
+    const fy = y + 4.2 + row * 6.2;
+    doc.setFont(font, "normal");
+    doc.setFontSize(5.4);
+    doc.setTextColor(...FAINT);
+    pdfText(doc, field.label, fx, fy);
+    doc.setFont(font, "bold");
+    doc.setFontSize(6.9);
+    doc.setTextColor(...INK);
+    const line = pdfSplit(doc, field.value, fieldW - 5)[0];
+    pdfText(doc, String(line ?? ""), fx, fy + 2.9);
+  });
+  y += projectCardH + 4;
+
   const summary = report.summary;
   const cards = summary
     ? [
-        { label: "Delivered (period)", value: String(summary.deliveredInPeriod) },
+        { label: summary.tasks ? "Delivered" : "Delivered (period)", value: String(summary.deliveredInPeriod) },
         { label: "Pending", value: String(summary.pending) },
         { label: "Total committed", value: String(summary.total) },
         { label: "Shoots", value: String(summary.shoots?.count ?? 0) },
+        ...(summary.tasks && summary.tasks.total
+          ? [
+              {
+                label: "Tasks done",
+                value: `${summary.tasks.done}/${summary.tasks.total}`,
+              },
+            ]
+          : []),
       ]
     : [
         { label: "Completed", value: String(report.completed.length) },
@@ -213,13 +305,77 @@ export async function buildProjectReportPdf(
     doc.setFont(font, "normal");
     doc.setFontSize(6.4);
     doc.setTextColor(...FAINT);
-    doc.text(c.label.toUpperCase(), x + 3, y + 5);
+    pdfText(doc, c.label.toUpperCase(), x + 3, y + 5);
     doc.setFont(font, "bold");
     doc.setFontSize(11);
-    doc.setTextColor(...INK);
-    doc.text(c.value, x + 3, y + 11.5);
+    const labelLower = c.label.toLowerCase();
+    if (labelLower.includes("delivered")) doc.setTextColor(16, 122, 87);
+    else if (labelLower.includes("pending") || labelLower.includes("open")) doc.setTextColor(180, 83, 9);
+    else if (labelLower.includes("shoot")) doc.setTextColor(109, 40, 217);
+    else doc.setTextColor(...INK);
+    pdfText(doc, c.value, x + 3, y + 11.5);
   });
   y += 21;
+
+  // ── delivery progress ──────────────────────────────────────────────────────
+  if (summary) {
+    const total = num(summary.total);
+    const delivered = num(summary.delivered);
+    const pct = total ? Math.min(1, delivered / total) : 0;
+    doc.setFillColor(241, 245, 249);
+    doc.roundedRect(M, y, W, 3, 1.5, 1.5, "F");
+    if (pct > 0) {
+      doc.setFillColor(6, 95, 70);
+      doc.roundedRect(M, y, Math.max(2, W * pct), 3, 1.5, 1.5, "F");
+    }
+    doc.setFont(font, "normal");
+    doc.setFontSize(6.6);
+    doc.setTextColor(...FAINT);
+    pdfText(doc, 
+      `${Math.round(pct * 100)}% delivered  ·  ${delivered} of ${total} commitments`,
+      M,
+      y + 6.2
+    );
+    y += 10;
+
+    const t = summary.tasks;
+    if (t && num(t.total) > 0) {
+      const tkTotal = num(t.total);
+      doc.setFont(font, "bold");
+      doc.setFontSize(6.8);
+      doc.setTextColor(...INK);
+      pdfText(doc, `TASK HEALTH  ·  ${num(t.done)}/${tkTotal} done  ·  ${num(t.open)} open`, M, y);
+      y += 3;
+      const segments: { count: number; color: [number, number, number] }[] = [
+        { count: num(t.byStatus?.DONE), color: [6, 95, 70] },
+        { count: num(t.byStatus?.REVIEW), color: [251, 191, 36] },
+        { count: num(t.byStatus?.IN_PROGRESS), color: [14, 165, 233] },
+        { count: num(t.byStatus?.BLOCKED), color: [244, 63, 94] },
+        { count: num(t.byStatus?.TODO), color: [203, 213, 225] },
+      ];
+      let x = M;
+      for (const seg of segments) {
+        if (!seg.count) continue;
+        const w = (seg.count / tkTotal) * W;
+        doc.setFillColor(...seg.color);
+        doc.rect(x, y, w, 2.6, "F");
+        x += w;
+      }
+      y += 5;
+      doc.setFont(font, "normal");
+      doc.setFontSize(6.2);
+      doc.setTextColor(...FAINT);
+      pdfText(doc, 
+        `Done ${num(t.byStatus?.DONE)}   ·   Review ${num(t.byStatus?.REVIEW)}   ·   In progress ${num(
+          t.byStatus?.IN_PROGRESS
+        )}   ·   To start ${num(t.byStatus?.TODO)}`,
+        M,
+        y
+      );
+      y += 5;
+    }
+  }
+
 
   const section = (heading: string, subtitle?: string) => {
     if (y > PAGE_H - 32) {
@@ -229,13 +385,13 @@ export async function buildProjectReportPdf(
     doc.setFont(font, "bold");
     doc.setFontSize(9.5);
     doc.setTextColor(...accent);
-    doc.text(heading.toUpperCase(), M, y);
+    pdfText(doc, heading.toUpperCase(), M, y);
     y += subtitle ? 4.2 : 5;
     if (subtitle) {
       doc.setFont(font, "normal");
       doc.setFontSize(7.5);
       doc.setTextColor(...FAINT);
-      doc.text(subtitle, M, y);
+      pdfText(doc, subtitle, M, y);
       y += 4.5;
     }
   };
@@ -244,253 +400,305 @@ export async function buildProjectReportPdf(
     doc.setFont(font, "italic");
     doc.setFontSize(8);
     doc.setTextColor(...FAINT);
-    doc.text(text, M + 2, y + 3);
+    pdfText(doc, text, M + 2, y + 3);
     y += 8;
   };
 
   // ── type breakdown ────────────────────────────────────────────────
+  const kindColor = (kind: string): [number, number, number] => {
+    if (kind === "GRAPHIC") return [14, 165, 233];
+    if (kind === "VIDEO") return [124, 58, 237];
+    if (kind === "PHOTO") return [180, 83, 9];
+    if (kind === "COPY") return [16, 122, 87];
+    return [100, 116, 139];
+  };
+
+  const ensureSpace = (needed: number) => {
+    if (y + needed > PAGE_H - 15) {
+      doc.addPage();
+      y = M;
+    }
+  };
+
+  // ── breakdown by type: a row of coloured tiles ─────────────────────────────
   if (summary?.byKind && Object.keys(summary.byKind).length) {
-    section("Breakdown by type", "Committed vs delivered in the whole project scope");
-    const rows = Object.entries(summary.byKind).map(([kind, bucket]) => ({
-      kind: KIND_LABEL[kind] ?? kind,
-      delivered: bucket.delivered,
-      pending: bucket.pending,
-      total: bucket.total,
-    }));
-    const colW = [W - 60, 20, 20, 20];
-    const x0 = M;
-    doc.setFont(font, "bold");
-    doc.setFontSize(7);
-    doc.setTextColor(...FAINT);
-    doc.text("TYPE", x0 + 1, y);
-    doc.text("DELIVERED", x0 + colW[0] + colW[1] - 1, y, { align: "right" });
-    doc.text("PENDING", x0 + colW[0] + colW[1] + colW[2] - 1, y, { align: "right" });
-    doc.text("TOTAL", x0 + colW[0] + colW[1] + colW[2] + colW[3] - 1, y, { align: "right" });
-    y += 3;
-    doc.setDrawColor(...LINE);
-    doc.line(M, y, RM, y);
-    y += 4;
-    rows.forEach((r) => {
+    section("Breakdown by type", "Committed vs delivered across the whole project scope");
+    const entries = Object.entries(summary.byKind).sort((a, b) => b[1].total - a[1].total);
+    const tileGap = 2.5;
+    const perRow = 5;
+    for (let startIdx = 0; startIdx < entries.length; startIdx += perRow) {
+      const row = entries.slice(startIdx, startIdx + perRow);
+      const tileW = (W - tileGap * (row.length - 1)) / row.length;
+      const tileH = 20;
+      ensureSpace(tileH);
+      row.forEach(([kind, bucket], i) => {
+        const x = M + i * (tileW + tileGap);
+        const color = kindColor(kind);
+        doc.setFillColor(...CARD_BG);
+        doc.setDrawColor(226, 232, 240);
+        doc.roundedRect(x, y, tileW, tileH, 1.6, 1.6, "FD");
+        doc.setFillColor(...color);
+        doc.roundedRect(x, y, tileW, 1.6, 0.8, 0.8, "F");
+
+        doc.setFont(font, "bold");
+        doc.setFontSize(6.1);
+        doc.setTextColor(...color);
+        pdfText(doc, (KIND_LABEL[kind] ?? kind).toUpperCase(), x + 2.4, y + 5.6);
+
+        doc.setFontSize(11);
+        doc.setTextColor(...INK);
+        pdfText(doc, `${bucket.delivered}/${bucket.total}`, x + 2.4, y + 11.3);
+
+        const pct = bucket.total ? Math.round((bucket.delivered / bucket.total) * 100) : 0;
+        doc.setFont(font, "normal");
+        doc.setFontSize(5.7);
+        doc.setTextColor(...FAINT);
+        pdfText(doc, `${pct}% delivered · ${bucket.pending} open`, x + 2.4, y + 14.2);
+
+        const barW = tileW - 4.8;
+        doc.setFillColor(226, 232, 240);
+        doc.roundedRect(x + 2.4, y + 15.9, barW, 1.5, 0.75, 0.75, "F");
+        if (pct > 0) {
+          doc.setFillColor(...color);
+          doc.roundedRect(x + 2.4, y + 15.9, Math.max(1.5, (barW * pct) / 100), 1.5, 0.75, 0.75, "F");
+        }
+      });
+      y += tileH + 2;
+    }
+
+    const workTypes = summary.byWorkType
+      ? Object.entries(summary.byWorkType).sort((a, b) => b[1].total - a[1].total)
+      : [];
+    if (workTypes.length > 1) {
+      const text = workTypes
+        .map(([name, bucket]) => `${name} ${bucket.delivered}/${bucket.total}`)
+        .join("   ·   ");
+      const lines = pdfSplit(doc, `Work types: ${text}`, W - 2).slice(0, 3);
       doc.setFont(font, "normal");
-      doc.setFontSize(8);
-      doc.setTextColor(...INK);
-      doc.text(r.kind, x0 + 1, y);
-      doc.setTextColor(16, 122, 87);
-      doc.text(String(r.delivered), x0 + colW[0] + colW[1] - 1, y, { align: "right" });
+      doc.setFontSize(6.3);
       doc.setTextColor(...SLATE);
-      doc.text(String(r.pending), x0 + colW[0] + colW[1] + colW[2] - 1, y, { align: "right" });
-      doc.setFont(font, "bold");
-      doc.setTextColor(...INK);
-      doc.text(String(r.total), x0 + colW[0] + colW[1] + colW[2] + colW[3] - 1, y, {
-        align: "right",
+      lines.forEach((line: string) => {
+        ensureSpace(4);
+        pdfText(doc, line, M, y);
+        y += 3.4;
       });
-      y += 5;
-    });
-    y += 2;
-  }
-
-  // ── delivered, grouped ────────────────────────────────────────────
-  const groupBy = report.groupBy ?? "CAMPAIGN";
-  const deliveredGroups = new Map<string, ReportDeliverableItem[]>();
-  for (const item of report.completed ?? []) {
-    const key = groupLabel(item, groupBy);
-    deliveredGroups.set(key, [...(deliveredGroups.get(key) ?? []), item]);
-  }
-
-  section("Delivered this period", `${(report.completed ?? []).length} item(s)`);
-  if (!deliveredGroups.size) empty("Nothing marked delivered in this period.");
-  for (const [group, items] of deliveredGroups) {
-    if (y > PAGE_H - 24) {
-      doc.addPage();
-      y = M;
+      y += 3;
     }
+  }
+
+  // ── delivered / pending: two compact cards per row ─────────────────────────
+  const workCardGap = 3;
+  const workCardW = (W - workCardGap) / 2;
+
+  const drawWorkCard = (
+    item: ReportDeliverableItem,
+    x: number,
+    top: number,
+    width: number,
+    delivered: boolean
+  ) => {
+    const h = 11.2;
+    doc.setFillColor(...CARD_BG);
+    doc.setDrawColor(226, 232, 240);
+    doc.roundedRect(x, top, width, h, 1.3, 1.3, "FD");
+    const stripe: [number, number, number] = delivered ? [6, 95, 70] : [251, 191, 36];
+    doc.setFillColor(...stripe);
+    doc.roundedRect(x, top, 1.3, h, 0.65, 0.65, "F");
+
     doc.setFont(font, "bold");
-    doc.setFontSize(8.5);
-    doc.setTextColor(...INK);
-    doc.text(`${group} · ${items.length}`, M + 1, y);
-    y += 4.5;
-    items.forEach((item, i) => {
-      if (y > PAGE_H - 20) {
-        doc.addPage();
-        y = M;
-      }
-      doc.setFillColor(...CARD_BG);
-      doc.setDrawColor(226, 232, 240);
-      doc.roundedRect(M, y - 1.5, W, 8, 1.2, 1.2, "FD");
-      doc.setFont(font, "bold");
-      doc.setFontSize(7.8);
-      doc.setTextColor(...INK);
-      const line = doc.splitTextToSize(
-        `${i + 1}. ${item.topic || item.title}`,
-        W - 52
-      )[0];
-      doc.text(String(line ?? ""), M + 3, y + 2.5);
-      doc.setFont(font, "normal");
-      doc.setFontSize(6.8);
-      doc.setTextColor(...FAINT);
-      const meta = [
-        item.objective,
-        item.completedAt ? day(item.completedAt) : null,
-        item.tasksTotal ? `${item.tasksDone ?? 0}/${item.tasksTotal} tasks` : null,
-      ]
-        .filter(Boolean)
-        .join("  •  ");
-      if (meta) doc.text(meta, M + 3, y + 5.6);
-      doc.setFont(font, "bold");
-      doc.setFontSize(6.5);
-      doc.setTextColor(16, 122, 87);
-      doc.text(KIND_LABEL[item.kind ?? "OTHER"] ?? "Other", RM - 3, y + 2.5, {
-        align: "right",
-      });
-      y += 9;
+    doc.setFontSize(5.7);
+    doc.setTextColor(...kindColor(item.kind ?? "OTHER"));
+    pdfText(doc, KIND_LABEL[item.kind ?? "OTHER"] ?? "Other", x + width - 2.4, top + 3.7, {
+      align: "right",
     });
-    y += 2;
-  }
-  y += 1;
 
-  // ── pending ───────────────────────────────────────────────────────
-  const pendingGroups = new Map<string, ReportDeliverableItem[]>();
-  for (const item of report.pending ?? []) {
-    const key = groupLabel(item, groupBy);
-    pendingGroups.set(key, [...(pendingGroups.get(key) ?? []), item]);
-  }
-
-  section("Pending / in progress", `${(report.pending ?? []).length} item(s)`);
-  if (!pendingGroups.size) empty("No open items — everything committed has shipped.");
-  for (const [group, items] of pendingGroups) {
-    if (y > PAGE_H - 24) {
-      doc.addPage();
-      y = M;
-    }
-    doc.setFont(font, "bold");
-    doc.setFontSize(8.5);
+    doc.setFontSize(7.4);
     doc.setTextColor(...INK);
-    doc.text(`${group} · ${items.length}`, M + 1, y);
-    y += 4.5;
-    items.forEach((item) => {
-      if (y > PAGE_H - 18) {
-        doc.addPage();
-        y = M;
-      }
-      doc.setDrawColor(241, 245, 249);
-      doc.line(M, y + 4.5, RM, y + 4.5);
-      doc.setFont(font, "normal");
-      doc.setFontSize(7.8);
-      doc.setTextColor(...INK);
-      const line = doc.splitTextToSize(item.topic || item.title, W - 62)[0];
-      doc.text(String(line ?? ""), M + 1, y + 2.5);
-      doc.setFontSize(6.8);
-      doc.setTextColor(...FAINT);
-      doc.text(
-        [
-          KIND_LABEL[item.kind ?? "OTHER"] ?? "Other",
-          item.ownerName ? `owner: ${item.ownerName}` : null,
-          item.dueDate ? `due ${shortDay(item.dueDate)}` : null,
+    const titleLines = pdfSplit(doc, item.topic || item.title, width - 20);
+    pdfText(doc, String(titleLines[0] ?? ""), x + 3, top + 3.5);
+
+    doc.setFont(font, "normal");
+    doc.setFontSize(5.7);
+    doc.setTextColor(...FAINT);
+    const meta1 = [item.campaignName, item.ownerName ? `owner ${item.ownerName}` : null]
+      .filter(Boolean)
+      .join("   ·   ");
+    if (meta1) {
+      const first = pdfSplit(doc, meta1, width - 5)[0];
+      pdfText(doc, String(first ?? ""), x + 3, top + 6.8);
+    }
+
+    const shootText = item.shootDays
+      ? `shot ${(item.shoots ?? []).map((s) => shortDay(s.date)).join(", ")}`
+      : item.plannedShootDays
+        ? `${item.plannedShootDays} shoot day${item.plannedShootDays === 1 ? "" : "s"} planned`
+        : null;
+    const meta2 = delivered
+      ? [
+          item.completedAt ? `delivered ${shortDay(item.completedAt)}` : null,
+          item.publishAt ? `live ${shortDay(item.publishAt)}` : null,
+          item.tasksTotal ? `${item.tasksDone ?? 0}/${item.tasksTotal} tasks` : null,
+          shootText,
         ]
           .filter(Boolean)
-          .join("  •  "),
-        M + 1,
-        y + 6.2
-      );
-      y += 8;
-    });
-    y += 1.5;
-  }
-  y += 2;
+          .join("   ·   ")
+      : [
+          item.dueDate ? `due ${shortDay(item.dueDate)}` : null,
+          item.tasksTotal ? `${item.tasksDone ?? 0}/${item.tasksTotal} tasks` : null,
+          shootText,
+        ]
+          .filter(Boolean)
+          .join("   ·   ");
+    if (meta2) {
+      const second = pdfSplit(doc, meta2, width - 5)[0];
+      pdfText(doc, String(second ?? ""), x + 3, top + 9.5);
+    }
+  };
 
-  // ── shoots ────────────────────────────────────────────────────────
+  const renderItemGrid = (items: ReportDeliverableItem[], delivered: boolean) => {
+    for (let i = 0; i < items.length; i += 2) {
+      ensureSpace(14);
+      if (items[i + 1]) {
+        drawWorkCard(items[i], M, y, workCardW, delivered);
+        drawWorkCard(items[i + 1], M + workCardW + workCardGap, y, workCardW, delivered);
+      } else {
+        // A lone last card uses the full width instead of leaving half a row blank.
+        drawWorkCard(items[i], M, y, W, delivered);
+      }
+      y += 12.7;
+    }
+    y += 1.5;
+  };
+
+  const completedItems = report.completed ?? [];
+  section("Delivered this period", `${completedItems.length} item(s)`);
+  if (!completedItems.length) empty("Nothing marked delivered in this period.");
+  else renderItemGrid(completedItems, true);
+
+  const pendingItems = report.pending ?? [];
+  section("Pending / in progress", `${pendingItems.length} item(s)`);
+  if (!pendingItems.length) empty("No open items - everything committed has shipped.");
+  else renderItemGrid(pendingItems, false);
+
+  // ── shoots: two compact call-sheet cards per row ───────────────────────────
   const shoots = report.shoots ?? [];
   section(
     "Shoots in this period",
     summary?.shoots
-      ? `${summary.shoots.count} shoot(s) · ${summary.shoots.fullDays} full day · ${summary.shoots.halfDays} half day · ${summary.shoots.crewCount} crew · ${summary.shoots.equipmentCount} equipment`
+      ? `${summary.shoots.count} shoot(s)  ·  ${summary.shoots.fullDays} full day  ·  ${
+          summary.shoots.halfDays
+        } half day  ·  ${summary.shoots.crewCount} crew  ·  ${
+          summary.shoots.equipmentCount
+        } equipment${
+          summary.shoots.deliverablesCovered
+            ? `  ·  ${summary.shoots.deliverablesCovered} deliverable(s) covered`
+            : ""
+        }`
       : `${shoots.length} shoot(s)`
   );
-  if (!shoots.length) empty("No production days in this period.");
-  shoots.forEach((shoot) => {
-    const crewLines = (shoot.crew ?? []).map(
-      (c) => `${c.role.replace(/_/g, " ").toLowerCase()}: ${c.name}${c.isConfirmed ? " ✓" : ""}`
-    );
-    const equipment = (shoot.equipment ?? []).join(", ");
-    const notes = [crewLines.join("   •   "), equipment ? `Gear: ${equipment}` : null]
-      .filter(Boolean)
-      .join("\n");
-    const noteLines = notes ? doc.splitTextToSize(notes, W - 6) : [];
-    const boxH = 10 + noteLines.length * 3.4;
-    if (y + boxH > PAGE_H - 18) {
-      doc.addPage();
-      y = M;
-    }
-    doc.setFillColor(...CARD_BG);
-    doc.setDrawColor(226, 232, 240);
-    doc.roundedRect(M, y - 1, W, boxH, 1.6, 1.6, "FD");
-    doc.setFont(font, "bold");
-    doc.setFontSize(8);
-    doc.setTextColor(...INK);
-    doc.text(String(shoot.title ?? "Shoot"), M + 3, y + 3.5);
-    doc.setFont(font, "normal");
-    doc.setFontSize(6.8);
-    doc.setTextColor(...FAINT);
-    doc.text(
-      `${day(shoot.date)}${shoot.endDate ? ` → ${day(shoot.endDate)}` : ""}  •  ${
-        shoot.duration === "FULL_DAY" ? "full day" : "half day"
-      }${shoot.callTime ? `  •  ${shoot.callTime}${shoot.wrapTime ? `–${shoot.wrapTime}` : ""}` : ""}  •  ${
-        shoot.location ?? "location TBC"
-      }`,
-      M + 3,
-      y + 7.2
-    );
-    if (noteLines.length) {
-      doc.setTextColor(...SLATE);
-      noteLines.forEach((line: string, i: number) => {
-        doc.text(line, M + 3, y + 10.6 + i * 3.4);
-      });
-    }
-    y += boxH + 3;
-  });
-  y += 1;
+  if (!shoots.length) {
+    empty("No production days in this period.");
+  } else {
+    const shootPrep = (shoot: (typeof shoots)[number], width: number) => {
+      const crew = (shoot.crew ?? []).map(
+        (c) => `${c.role.replace(/_/g, " ").toLowerCase()}: ${c.name}${c.isConfirmed ? " (confirmed)" : ""}`
+      );
+      const gear = (shoot.equipment ?? []).join(", ");
+      const notes = [crew.join("   ·   "), gear ? `Gear: ${gear}` : null]
+        .filter(Boolean)
+        .join("\n");
+      const noteLines = notes ? pdfSplit(doc, notes, width - 5) : [];
+      const capped = noteLines.length > 5 ? [...noteLines.slice(0, 4), "…"] : noteLines;
+      return { lines: capped, h: 10.8 + capped.length * 2.95 };
+    };
 
-  // ── billing ───────────────────────────────────────────────────────
-  if (report.billing) {
-    section("Billing snapshot", `Period · ${currency}`);
-    const rows: [string, string][] = [
-      ["Invoiced this period", money(currency, report.billing.invoiced)],
-      ["Collected", money(currency, report.billing.collected)],
-      ["Outstanding", money(currency, report.billing.outstanding)],
-    ];
-    rows.forEach(([k, v]) => {
-      if (y > PAGE_H - 18) {
-        doc.addPage();
-        y = M;
-      }
-      doc.setFont(font, "normal");
-      doc.setFontSize(8);
-      doc.setTextColor(...SLATE);
-      doc.text(k, M + 1, y);
+    const drawShootCard = (
+      shoot: (typeof shoots)[number],
+      prep: { lines: string[]; h: number },
+      x: number,
+      top: number,
+      width: number
+    ) => {
+      doc.setFillColor(...CARD_BG);
+      doc.setDrawColor(226, 232, 240);
+      doc.roundedRect(x, top, width, prep.h, 1.4, 1.4, "FD");
+      doc.setFillColor(124, 58, 237);
+      doc.roundedRect(x, top, 1.3, prep.h, 0.65, 0.65, "F");
+
       doc.setFont(font, "bold");
+      doc.setFontSize(7.4);
       doc.setTextColor(...INK);
-      doc.text(v, RM - 1, y, { align: "right" });
-      doc.setDrawColor(...LINE);
-      doc.line(M, y + 2, RM, y + 2);
-      y += 6;
-    });
-    y += 2;
+      const title = pdfSplit(doc, String(shoot.title ?? "Shoot"), width - 6)[0];
+      pdfText(doc, String(title ?? ""), x + 3, top + 3.5);
+
+      doc.setFont(font, "normal");
+      doc.setFontSize(5.7);
+      doc.setTextColor(...FAINT);
+      const meta = `${day(shoot.date)}${
+        shoot.endDate ? ` - ${day(shoot.endDate)}` : ""
+      }   ·   ${shoot.duration === "FULL_DAY" ? "full day" : "half day"}${
+        shoot.callTime ? `   ·   ${shoot.callTime}${shoot.wrapTime ? `-${shoot.wrapTime}` : ""}` : ""
+      }   ·   ${shoot.location ?? "location TBC"}`;
+      pdfText(doc, pdfSplit(doc, meta, width - 6)[0] ?? "", x + 3, top + 6.6);
+
+      if (prep.lines.length) {
+        doc.setTextColor(...SLATE);
+        prep.lines.forEach((line, i) => {
+          pdfText(doc, line, x + 3, top + 9.8 + i * 2.95);
+        });
+      }
+    };
+
+    for (let i = 0; i < shoots.length; i += 2) {
+      if (!shoots[i + 1]) {
+        // Last call-sheet alone: give it the whole row.
+        const solo = shootPrep(shoots[i], W);
+        ensureSpace(solo.h + 2);
+        drawShootCard(shoots[i], solo, M, y, W);
+        y += solo.h + 3;
+        continue;
+      }
+      const left = shootPrep(shoots[i], workCardW);
+      const right = shootPrep(shoots[i + 1], workCardW);
+      const rowH = Math.max(left.h, right.h);
+      ensureSpace(rowH + 2);
+      // Equal heights keep the two cards visually aligned.
+      drawShootCard(shoots[i], { ...left, h: rowH }, M, y, workCardW);
+      drawShootCard(shoots[i + 1], { ...right, h: rowH }, M + workCardW + workCardGap, y, workCardW);
+      y += rowH + 3;
+    }
+    y += 1;
   }
 
-  // ── notes ─────────────────────────────────────────────────────────
   if (report.pmNotes?.trim()) {
     section("Notes from the project lead");
-    const lines = doc.splitTextToSize(report.pmNotes.trim(), W - 4);
-    for (const line of lines) {
-      if (y > PAGE_H - 20) {
-        doc.addPage();
-        y = M;
-      }
+    const lines = pdfSplit(doc, report.pmNotes.trim(), W - 10);
+    const noteCardH = lines.length * 3.9 + 8;
+    if (y + noteCardH <= PAGE_H - 12) {
+      doc.setFillColor(...CARD_BG);
+      doc.setDrawColor(226, 232, 240);
+      doc.roundedRect(M, y - 2, W, noteCardH, 2, 2, "FD");
+      doc.setFillColor(...accent);
+      doc.roundedRect(M, y - 2, 1.4, noteCardH, 0.7, 0.7, "F");
       doc.setFont(font, "normal");
       doc.setFontSize(8);
       doc.setTextColor(...SLATE);
-      doc.text(line, M + 1, y);
-      y += 3.9;
+      lines.forEach((line: string, i: number) => {
+        pdfText(doc, line, M + 5, y + 4 + i * 3.9);
+      });
+      y += noteCardH + 3;
+    } else {
+      for (const line of lines) {
+        if (y > PAGE_H - 20) {
+          doc.addPage();
+          y = M;
+        }
+        doc.setFont(font, "normal");
+        doc.setFontSize(8);
+        doc.setTextColor(...SLATE);
+        pdfText(doc, line, M + 1, y);
+        y += 3.9;
+      }
     }
   }
 
@@ -501,8 +709,10 @@ export async function buildProjectReportPdf(
     doc.setFont(font, "normal");
     doc.setFontSize(6.8);
     doc.setTextColor(...FAINT);
-    doc.text(`${project.name} — ${report.title}`, M, PAGE_H - 8);
-    doc.text(`Page ${p} of ${pages}`, RM, PAGE_H - 8, { align: "right" });
+    const pageLabel = `Page ${p} of ${pages}`;
+    const room = W - pdfWidth(doc, pageLabel) - 6;
+    pdfText(doc, fitTextToWidth(doc, `${project.name} — ${report.title}`, room), M, PAGE_H - 8);
+    pdfText(doc, pageLabel, RM, PAGE_H - 8, { align: "right" });
   }
 
   return doc;
