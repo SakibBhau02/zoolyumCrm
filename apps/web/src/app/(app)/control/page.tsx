@@ -2519,8 +2519,8 @@ function RolesTab({ roles, loading, error, onRetry, notify, onRefresh }: any) {
                 </div>
 
                 {r.name !== "Owner" && (
-                  <div className="overflow-hidden rounded-xl border border-border/60">
-                    <table className="w-full">
+                  <div className="overflow-x-auto rounded-xl border border-border/60">
+                    <table className="w-full min-w-[340px]">
                       <THead>
                         <Th>Module</Th>
                         <Th>View</Th>
@@ -2534,7 +2534,7 @@ function RolesTab({ roles, loading, error, onRetry, notify, onRefresh }: any) {
                             <Tr key={m} index={i}>
                               <Td className="text-body font-medium">{label(m)}</Td>
                               {["view", "edit", "approve"].map((k) => (
-                                <Td key={k}><input type="checkbox" checked={!!p?.[k]} disabled className="size-3.5 accent-primary" /></Td>
+                                <Td key={k}><input type="checkbox" checked={!!p?.[k]} readOnly aria-readonly="true" className="size-3.5 accent-primary" /></Td>
                               ))}
                             </Tr>
                           );

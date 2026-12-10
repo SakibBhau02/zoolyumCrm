@@ -311,9 +311,11 @@ html[data-privacy="on"] [data-money] * {
      Using 100% previously let the sheet grow to the viewport width, which
      changed every column's proportion when printing from a wide screen. */
   .invoice-print-area {
-    position: absolute;
-    left: 0;
-    top: 0;
+    /* Relative (not absolute): absolute top:0 pinned the sheet to the page
+       edge, cropping the logo/header row in print output. */
+    position: relative;
+    left: auto;
+    top: auto;
     width: 190mm !important;
     max-width: 190mm !important;
     min-width: 190mm !important;
@@ -510,6 +512,14 @@ html {
 
 .sheet-footer-safe {
   padding-bottom: calc(0.75rem + var(--safe-bottom));
+}
+
+/* On phones the fixed bottom nav (62px) sits over full-height sheets —
+   footer actions (e.g. wizard Back) were covered by it. Lift them clear. */
+@media (max-width: 1023px) {
+  .sheet-footer-safe {
+    padding-bottom: calc(var(--mobile-nav-h) + 0.75rem + var(--safe-bottom));
+  }
 }
 
 /* Sticky footer inside a scrolling sheet keeps the primary action reachable. */

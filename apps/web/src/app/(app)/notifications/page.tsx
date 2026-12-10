@@ -152,6 +152,7 @@ export default function NotificationsPage() {
     await load();
   };
   const clearAll = async () => {
+    if (!window.confirm("Delete ALL notifications? This cannot be undone.")) return;
     await apiFetch("/notifications", { method: "DELETE" });
     setItems([]);
     setSummary((s) => (s ? { ...s, total: 0, unread: 0, today: 0, thisWeek: 0, categories: {} } : s));
@@ -329,7 +330,7 @@ export default function NotificationsPage() {
                     onClick={clearAll}
                     className="inline-flex items-center justify-center gap-1.5 rounded-xl border border-border px-3 py-2 text-meta font-semibold text-muted-foreground transition-colors hover:bg-rose-500/10 hover:text-rose-500"
                   >
-                    <Trash2 className="size-3.5" /> Clear
+                    <Trash2 className="size-3.5" /> Clear all
                   </button>
                 </div>
               </div>
@@ -341,8 +342,8 @@ export default function NotificationsPage() {
               ) : searchFiltered.length === 0 ? (
                 <div className="p-3">
                   <EmptyState
-                    title={unreadOnly ? "All caught up ✓" : "Nothing here yet"}
-                    hint={unreadOnly ? "No unread notifications match these filters." : "Assignments, payments, approvals and client messages will appear here."}
+                    title={q.trim() ? `No results for "${q.trim()}"` : unreadOnly ? "All caught up ✓" : "Nothing here yet"}
+                    hint={q.trim() ? "Try a different search, or clear the filters." : unreadOnly ? "No unread notifications match these filters." : "Assignments, payments, approvals and client messages will appear here."}
                   />
                 </div>
               ) : (

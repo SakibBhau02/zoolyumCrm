@@ -149,6 +149,7 @@ export class PulseController {
       followUpDue?: string;
       createdAfter?: string;
       minScore?: string;
+      sort?: string;
     }
   ) {
     return this.pulse.list(query);

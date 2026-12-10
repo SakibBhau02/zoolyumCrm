@@ -224,7 +224,9 @@ export class InsightService {
       }),
     ]);
     const configured = Number((settings?.financeConfig as any)?.corporateTaxRate);
-    const taxRate = Number.isFinite(configured) && configured > 0 ? configured : DEFAULT_CORPORATE_TAX_RATE;
+    // Accept either a fraction (0.275) or a percent (27.5) in settings; the
+    // Capital tax report normalises the same way so both screens agree.
+    const taxRate = Number.isFinite(configured) && configured > 0 ? (configured > 1 ? configured / 100 : configured) : DEFAULT_CORPORATE_TAX_RATE;
     const total = (inv: any) => inv.lineItems.reduce((s: number, l: any) => s + Number(l.amount), 0);
     const quarters = new Map<string, { label: string; invoiced: number; collected: number; expenses: number; revenue: number }>();
     const qKey = (d: Date) => `${d.getUTCFullYear()} Q${Math.floor(d.getUTCMonth() / 3) + 1}`;

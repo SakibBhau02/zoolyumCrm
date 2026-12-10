@@ -326,6 +326,7 @@ export class PulseService {
     followUpDue?: string;
     createdAfter?: string;
     minScore?: string;
+    sort?: string;
     page?: string;
     pageSize?: string;
   }) {
@@ -390,7 +391,15 @@ export class PulseService {
           meetings: { where: { status: "SCHEDULED" }, orderBy: { scheduledAt: "asc" }, take: 1 },
           followUps: { orderBy: { date: "asc" }, take: 1 },
         },
-        orderBy: [{ priority: "desc" }, { leadScore: "desc" }, { createdAt: "desc" }],
+        // Server-side sort whitelist (Tasks pattern). Default newest-first so
+        // the oldest lead never lands mid-list; "priority" keeps legacy triage.
+        orderBy:
+          query.sort === "oldest" ? [{ createdAt: "asc" as const }]
+          : query.sort === "name-asc" ? [{ name: "asc" as const }, { createdAt: "desc" as const }]
+          : query.sort === "name-desc" ? [{ name: "desc" as const }, { createdAt: "desc" as const }]
+          : query.sort === "score" ? [{ leadScore: "desc" as const }, { createdAt: "desc" as const }]
+          : query.sort === "priority" ? [{ priority: "desc" as const }, { leadScore: "desc" as const }, { createdAt: "desc" as const }]
+          : [{ createdAt: "desc" as const }],
         skip: (page - 1) * pageSize,
         take: pageSize,
       }),

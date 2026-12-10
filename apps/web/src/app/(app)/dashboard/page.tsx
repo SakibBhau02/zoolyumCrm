@@ -285,7 +285,7 @@ function OwnerKpis({ data }: { data: any }) {
       <KpiCard
         label="Collected"
         value={<Money value={c.periodCollected ?? 0} />}
-        hint={`${Math.round((Number(c.periodCollected ?? 0) / Math.max(Number(c.periodInvoiced ?? 0), 1)) * 100)}% of invoiced`}
+        hint={Number(c.periodCollected ?? 0) > Number(c.periodInvoiced ?? 0) && Number(c.periodInvoiced ?? 0) > 0 ? "incl. earlier invoices" : `${Math.round((Number(c.periodCollected ?? 0) / Math.max(Number(c.periodInvoiced ?? 0), 1)) * 100)}% of invoiced`}
         delta={c.collectedDelta}
         icon={<HandCoins className="size-4" />}
         href="/capital/income"

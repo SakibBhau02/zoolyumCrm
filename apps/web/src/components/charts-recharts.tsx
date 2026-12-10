@@ -66,6 +66,7 @@ export function RevenueAreaChart({
       <div className="mb-1.5 flex flex-wrap items-center gap-3 text-micro font-semibold text-muted-foreground">
         <span className="inline-flex items-center gap-1.5"><span className="h-1.5 w-3.5 rounded-full bg-[var(--chart-1)]" /> Invoiced</span>
         <span className="inline-flex items-center gap-1.5"><span className="h-1.5 w-3.5 rounded-full bg-[var(--chart-3)]" /> Collected</span>
+        <span className="inline-flex items-center gap-1.5"><span className="h-1.5 w-3.5 rounded-full bg-[var(--chart-2)]" /> Expenses</span>
         <span className="ml-auto text-micro font-medium text-muted-foreground">hover a point for exact amounts</span>
       </div>
       <ResponsiveContainer width="100%" height={height}>
@@ -78,6 +79,10 @@ export function RevenueAreaChart({
           <linearGradient id="gradCollected" x1="0" y1="0" x2="0" y2="1">
             <stop offset="0%" stopColor="var(--chart-3)" stopOpacity={0.25} />
             <stop offset="100%" stopColor="var(--chart-3)" stopOpacity={0} />
+          </linearGradient>
+          <linearGradient id="gradExpenses" x1="0" y1="0" x2="0" y2="1">
+            <stop offset="0%" stopColor="var(--chart-2)" stopOpacity={0.25} />
+            <stop offset="100%" stopColor="var(--chart-2)" stopOpacity={0} />
           </linearGradient>
         </defs>
         <CartesianGrid {...gridStyle} vertical={false} />
@@ -115,6 +120,16 @@ export function RevenueAreaChart({
           stroke="var(--chart-3)"
           strokeWidth={2}
           fill="url(#gradCollected)"
+          animationDuration={1200}
+          animationEasing="ease-out"
+        />
+        <Area
+          type="monotone"
+          dataKey="expenses"
+          name="Expenses"
+          stroke="var(--chart-2)"
+          strokeWidth={2}
+          fill="url(#gradExpenses)"
           animationDuration={1200}
           animationEasing="ease-out"
         />
@@ -168,7 +183,7 @@ export function PaymentDonut({
               nameKey="method"
               innerRadius={52}
               outerRadius={72}
-              paddingAngle={4}
+              paddingAngle={chartData.filter((d) => d.amount > 0).length > 1 ? 4 : 0}
               cornerRadius={8}
               strokeWidth={0}
               animationDuration={1100}

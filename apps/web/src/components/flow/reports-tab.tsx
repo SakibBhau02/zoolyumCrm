@@ -127,10 +127,10 @@ export function ReportsTab({
         <div className="min-w-0">
           <p className="text-meta font-bold">Progress reports</p>
           <p className="text-micro text-muted-foreground">
-            Deliverables, shoots and billing snapshot Â· type + campaign breakdown
+            Deliverables, shoots and billing snapshot · type + campaign breakdown
             {project?.reportMode === "AUTOMATIC" && project?.reportFrequency
-              ? ` Â· auto ${project.reportFrequency}`
-              : " Â· manual"}
+              ? ` · auto ${project.reportFrequency}`
+              : " · manual"}
           </p>
         </div>
         <div className="flex flex-wrap items-center gap-2">
@@ -144,8 +144,8 @@ export function ReportsTab({
             title="Report cadence"
           >
             <option value="MANUAL">Manual only</option>
-            <option value="15-days">Auto Â· every 15 days</option>
-            <option value="30-days">Auto Â· every 30 days</option>
+            <option value="15-days">Auto · every 15 days</option>
+            <option value="30-days">Auto · every 30 days</option>
           </Select>
         </div>
       </div>
@@ -153,7 +153,7 @@ export function ReportsTab({
       {!reports.length ? (
         <EmptyState
           title="No reports yet"
-          hint="Generate a report â€” delivered and pending deliverables, the period's shoots and the billing snapshot are pulled automatically."
+          hint="Generate a report — delivered and pending deliverables, the period's shoots and the billing snapshot are pulled automatically."
         />
       ) : (
         <div className="flex flex-col gap-2.5">
@@ -179,7 +179,7 @@ export function ReportsTab({
         eyebrow="Report"
         icon={<History className="size-5" />}
         title="Generate a progress report"
-        subtitle="A frozen snapshot â€” later edits never rewrite a report already sent."
+        subtitle="A frozen snapshot — later edits never rewrite a report already sent."
         footer={
           <div className="flex items-center justify-end gap-2">
             <button
@@ -195,7 +195,7 @@ export function ReportsTab({
               disabled={genBusy}
               className="inline-flex items-center gap-1.5 rounded-xl bg-primary px-4 py-2 text-body font-bold text-primary-foreground transition-colors hover:bg-primary/90 disabled:opacity-60"
             >
-              <FileText className="size-3.5" /> {genBusy ? "Generatingâ€¦" : "Generate"}
+              <FileText className="size-3.5" /> {genBusy ? "Generating…" : "Generate"}
             </button>
           </div>
         }

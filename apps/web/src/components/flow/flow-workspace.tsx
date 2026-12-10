@@ -1704,14 +1704,14 @@ export default function FlowWorkspace({ projectId }: { projectId?: string }) {
                         {filtered.map((p, i) => (
                           <Tr key={p.id} index={i} onClick={() => openProject(p.id)} className="cursor-pointer">
                             <Td>
-                              <div className="flex items-center gap-2.5">
-                                <Avatar name={p.client.companyName} />
-                                <div>
+                              <div className="flex min-w-0 max-w-[300px] items-center gap-2.5" title={p.name}>
+                                <span className="shrink-0"><Avatar name={p.client.companyName} /></span>
+                                <div className="min-w-0">
                                   <p className="flex items-center gap-1.5 font-medium">
-                                    {p.name}
-                                    {p.uid && <span className="text-micro font-semibold text-muted-foreground">{p.uid}</span>}
+                                    <span className="truncate">{p.name}</span>
+                                    {p.uid && <span className="shrink-0 text-micro font-semibold text-muted-foreground">{p.uid}</span>}
                                   </p>
-                                  <p className="text-meta text-muted-foreground">{p.client.companyName}{p.assignedPm ? ` · ${p.assignedPm.name}` : ""}{p.category ? ` · ${p.category}` : ""}</p>
+                                  <p className="truncate text-meta text-muted-foreground">{p.client.companyName}{p.assignedPm ? ` · ${p.assignedPm.name}` : ""}{p.category ? ` · ${p.category}` : ""}</p>
                                 </div>
                               </div>
                             </Td>
@@ -1933,7 +1933,7 @@ export default function FlowWorkspace({ projectId }: { projectId?: string }) {
                   <Select
                     value={detail.assignedPm?.id ?? ""}
                     onChange={(e) => assignPm(e.target.value)}
-                    className={cn("!w-32 !border-0 !bg-transparent !py-0.5 text-meta font-semibold", pmBusy ? "opacity-50" : "")}
+                    className={cn("!w-44 !border-0 !bg-transparent !py-0.5 text-meta font-semibold", pmBusy ? "opacity-50" : "")}
                     title="Project manager"
                   >
                     <option value="">Unassigned</option>
@@ -2600,7 +2600,7 @@ export default function FlowWorkspace({ projectId }: { projectId?: string }) {
                   </Btn>
                 </div>
                 {!detail.milestones.length ? (
-                  <p className="mt-2 text-meta text-muted-foreground">No milestones yet</p>
+                  <EmptyState title="No milestones yet" hint="Add the first milestone above to track delivery checkpoints." />
                 ) : (
                   detail.milestones.map((m) => (
                     <div key={m.id} className="flex flex-wrap items-center gap-2 rounded-xl border border-border/60 px-3 py-2">
@@ -2628,7 +2628,7 @@ export default function FlowWorkspace({ projectId }: { projectId?: string }) {
                   <input ref={fileRef} type="file" className="hidden" onChange={onPickFile} />
                 </div>
                 {!detail.files.length ? (
-                  <p className="text-meta text-muted-foreground">No files yet — upload the first one.</p>
+                  <EmptyState title="No files yet" hint="Upload the first file — briefs, assets and approvals live here." />
                 ) : (
                   detail.files.map((f) => (
                     <div
@@ -2671,7 +2671,7 @@ export default function FlowWorkspace({ projectId }: { projectId?: string }) {
                     {[...Array(3)].map((_, i) => <SkeletonBlock key={i} className="h-14" />)}
                   </div>
                 ) : !discussions?.length ? (
-                  <p className="text-meta text-muted-foreground">No discussions yet — start the conversation.</p>
+                  <EmptyState title="No discussions yet" hint="Start the conversation below — the client sees client-visible updates in the portal." />
                 ) : (
                   discussions.map((d) => {
                     const name = d.author?.name ?? d.portalUser?.name ?? "Team";
@@ -2712,7 +2712,7 @@ export default function FlowWorkspace({ projectId }: { projectId?: string }) {
                   </div>
                 </div>
                 {!detail.tasks.length ? (
-                  <p className="text-meta text-muted-foreground">No tasks linked to this project</p>
+                  <EmptyState title="No tasks linked yet" hint="Create the first task for this project, or link delivery work from Tasks." />
                 ) : (
                   detail.tasks.map((t) => (
                     <button

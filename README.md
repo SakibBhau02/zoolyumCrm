@@ -308,7 +308,7 @@ npm run db:fresh -- you@company.com "Your Name"
 
 That wipes every table, re-runs migrations, bootstraps reference data (6 roles, 42 GL accounts, 7 pipeline stages, leave policies, expense categories, fiscal periods, settings, branding) and creates the owner. It refuses to run with `NODE_ENV=production` or while the API is on `:4000`, and asks for a typed `DELETE` (`CONFIRM=1` skips the prompt). Everything after that is created in the UI.
 
-Demo data is development-only: `npm run db:seed` fills the CRM with sample leads/projects/invoices and throwaway logins (`sakib@ / sadia@ / rahim@ / karim@ / tanvir@ / nusrat@zoolyum.com`, password `zoolyum123`). It refuses to run with `NODE_ENV=production` and truncates business tables.
+Demo data is development-only: `npm run db:seed` fills the CRM with sample leads/projects/invoices and throwaway logins (`sakib@ / sadia@ / rahim@ / karim@ / tanvir@ / nusrat@zoolyum.com`, password `zoolyum123`). It refuses to run with `NODE_ENV=production` and truncates business tables. Note: a bootstrapped production workspace (`db:fresh`/`db:bootstrap`) has its own owner password — the demo password above will not work there.
 
 ---
 

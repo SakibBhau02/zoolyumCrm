@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useMemo, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import { useRouter } from "next/navigation";
 import Link from "next/link";
 import {
@@ -103,8 +104,19 @@ export function Topbar() {
       if (searchRef.current && !searchRef.current.contains(e.target as Node)) setSearchOpen(false);
       if (menuRef.current && !menuRef.current.contains(e.target as Node)) setMenuOpen(false);
     };
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") {
+        setSearchOpen(false);
+        setMenuOpen(false);
+        setMobileSearch(false);
+      }
+    };
     document.addEventListener("mousedown", onDoc);
-    return () => document.removeEventListener("mousedown", onDoc);
+    document.addEventListener("keydown", onKey);
+    return () => {
+      document.removeEventListener("mousedown", onDoc);
+      document.removeEventListener("keydown", onKey);
+    };
   }, []);
 
   const toggleTheme = () => {
@@ -300,7 +312,11 @@ export function Topbar() {
 
       {/* Phone search: a full-screen sheet keeps the header uncluttered and the
           input at a 16px size, so iOS never zooms the page on focus. */}
-      {mobileSearch && (
+      {/* Portalled to <body>: the header's backdrop-blur makes it the
+          containing block for fixed descendants, which used to crush this
+          sheet to header height (results invisible on phones). */}
+      {mobileSearch &&
+        createPortal(
         <div className="fixed inset-0 z-50 flex flex-col bg-background md:hidden">
           <div className="flex h-14 shrink-0 items-center gap-2 border-b border-border px-3">
             <Search className="size-4 shrink-0 text-muted-foreground" />
@@ -366,8 +382,9 @@ export function Topbar() {
               </ul>
             )}
           </div>
-        </div>
-      )}
+        </div>,
+        document.body
+        )}
     </header>
   );
 }

@@ -257,16 +257,16 @@ export default function DirectoryPage() {
                       <Td>
                         <div className="flex items-center gap-2.5">
                           <Avatar name={e.name} src={e.photoUrl} jxlSrc={e.photoJxlUrl} />
-                          <div className="min-w-0">
-                            <p className="font-medium">{e.name}</p>
+                          <div className="min-w-0 max-w-[200px]">
+                            <p className="truncate font-medium" title={e.name}>{e.name}</p>
                             <p className={cn("truncate text-meta", e.email ? "text-muted-foreground" : "text-amber-600 dark:text-amber-400")}>
                               {e.email ?? "no email"}
                             </p>
                           </div>
                         </div>
                       </Td>
-                      <Td className="text-muted-foreground">{e.roleTitle}</Td>
-                      <Td className="text-muted-foreground">{e.department ?? "—"}</Td>
+                      <Td className="max-w-[160px] text-muted-foreground"><span className="block truncate" title={e.roleTitle ?? undefined}>{e.roleTitle}</span></Td>
+                      <Td className="max-w-[140px] text-muted-foreground"><span className="block truncate" title={e.department ?? undefined}>{e.department ?? "—"}</span></Td>
                       <Td className="hidden text-muted-foreground md:table-cell">{e.reportingManager?.name ?? "—"}</Td>
                       <Td>
                         {e.employmentStatus === "ACTIVE" ? (

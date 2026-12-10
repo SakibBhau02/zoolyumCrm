@@ -408,7 +408,7 @@ export default function PortalPage() {
                             {[ct.roleTitle, ct.email, ct.phone].filter(Boolean).join(" · ") || "—"}
                           </p>
                         </div>
-                        <div className="flex shrink-0 items-center gap-2">
+                        <div className="flex flex-wrap items-center gap-2 max-sm:basis-full">
                           {ct.portalUser ? (
                             <>
                               <StatusBadge status={ct.portalUser.isActive ? "CONNECTED" : "DISCONNECTED"} />
@@ -662,7 +662,7 @@ export default function PortalPage() {
       <Modal open={!!previewFor} onClose={() => { setPreviewFor(null); setPreview(null); }} title={`Preview — ${previewFor?.name ?? ""}`} size="lg">
         <div className="flex flex-col gap-4">
           <p className="text-[11.5px] text-muted-foreground">
-            {previewFor?.client} · exactly what this contact sees after signing in. No token is issued.
+            {previewFor?.client} · access summary for this contact. The live portal may show more — sign in as the contact to see the exact view. No token is issued.
           </p>
 
           {previewBusy || !preview ? (

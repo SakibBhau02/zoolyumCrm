@@ -68,7 +68,7 @@ export function CashRevenuePanel({ capital, period }: { capital: any; period: an
           value={<Money value={collected} />}
           label="Collected"
           tone="text-emerald-600 dark:text-emerald-400"
-          hint={`${Math.round((collected / Math.max(invoiced, 1)) * 100)}% of invoiced`}
+          hint={invoiced > 0 && collected > invoiced ? "incl. earlier invoices" : `${Math.round((collected / Math.max(invoiced, 1)) * 100)}% of invoiced`}
         />
         <Figure value={<Money value={expenses} />} label="Expenses" hint="approved only" />
         <Figure

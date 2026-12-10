@@ -552,22 +552,18 @@ export class FlowService {
           `/flow/${project.id}`
         );
       }
-    await this.notifications
-      .notifyRole(
-        "Owner",
-        "PROJECT_UPDATE",
-        "New Project Created",
-        `New project "${project.name}" has been created.`,
-        `/flow/${project.id}`
-      )
-      .catch(() => null);
-    // Team members listed on the project get the same assignment ping as the PM.
+    // Assignment pings go ONLY to the PM and the listed team members — never
+    // blasted to a role (3 of 4 users here are Owners, so the old
+    // notifyRole("Owner") "New Project Created" read as "everyone got it").
+    // The team ping excludes the PM and the actor, mirroring update(), so the
+    // PM does not receive the same assignment twice.
     await this.notifyProjectTeam(
       [...((project.team ?? []) as string[])],
       { id: project.id, name: project.name },
       "PROJECT_ASSIGNED",
       "Project assigned to you",
-      `You are part of the team on "${project.name}".`
+      `You are part of the team on "${project.name}".`,
+      [actorId ?? "", project.assignedPmId ?? ""].filter(Boolean)
     ).catch(() => null);
     } catch (e: any) {
       this.logger.warn(`Project notifications failed for ${project.id}: ${e?.message ?? e}`);

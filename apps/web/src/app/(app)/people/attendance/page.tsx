@@ -498,7 +498,7 @@ export default function AttendancePage() {
           cols={["Employee", "Working", "Present", "Late", "Half", "Absent", "No record", "Worked", "Avg/day", "Overtime", "Daily (BDT)", "Late (BDT)", "Half-day (BDT)", "Absent (BDT)", "Total (BDT)"]}
           rows={reportRows.paged.map((s: any, i: number) => (
             <Tr key={s.employeeId ?? s.name} index={i}>
-              <Td><div className="flex items-center gap-2.5"><Avatar name={s.name} /><div><p className="font-medium"><Link href={`/people/team?id=${s.employeeId}`} className="hover:text-primary hover:underline">{s.name}</Link></p><p className="text-meta text-muted-foreground">{s.roleTitle}</p></div></div></Td>
+              <Td><div className="flex max-w-[220px] items-center gap-2.5"><span className="shrink-0"><Avatar name={s.name} /></span><div className="min-w-0"><p className="truncate font-medium" title={s.name}><Link href={`/people/team?id=${s.employeeId}`} className="hover:text-primary hover:underline">{s.name}</Link></p><p className="truncate text-meta text-muted-foreground" title={s.roleTitle ?? undefined}>{s.roleTitle}</p></div></div></Td>
               <Td className="font-semibold tabular-nums">{s.workingDays}</Td>
               <Td className="font-semibold tabular-nums text-emerald-600 dark:text-emerald-400">{s.present}</Td>
               <Td className="tabular-nums text-amber-500">{s.late}</Td>

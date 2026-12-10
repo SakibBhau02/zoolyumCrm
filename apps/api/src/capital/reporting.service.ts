@@ -688,6 +688,15 @@ export class ReportingService {
 
     // Tax report (quarterly). Collected is real cash received in the quarter —
     // it used to be hard-coded to 0, so the tax table always showed ৳0.
+    // Rate must match Insight's taxReport: Settings.financeConfig.corporateTaxRate
+    // (fraction ≤1, or percent >1) with the BD non-listed default 27.5%.
+    // This used to hard-code 22% here while Insight showed 28% — same company,
+    // two tax rates on screen at once.
+    const taxSettings = await this.prisma.settings.findUnique({ where: { id: "default" }, select: { financeConfig: true } }).catch(() => null);
+    const configuredRate = Number((taxSettings?.financeConfig as any)?.corporateTaxRate);
+    const corporateTaxRate = Number.isFinite(configuredRate) && configuredRate > 0
+      ? (configuredRate > 1 ? configuredRate / 100 : configuredRate)
+      : 0.275;
     const quarters = ["Q1", "Q2", "Q3", "Q4"].map((q, qi) => {
       const start = new Date(Date.UTC(now.getUTCFullYear(), qi * 3, 1));
       const end = new Date(Date.UTC(now.getUTCFullYear(), qi * 3 + 3, 1));
@@ -702,7 +711,7 @@ export class ReportingService {
         collected: Math.round(collected),
         expenses: Math.round(exp),
         taxableIncome: Math.round(taxable),
-        estimatedTax: Math.round(taxable * 0.22),
+        estimatedTax: Math.round(taxable * corporateTaxRate),
       };
     });
 
@@ -722,7 +731,7 @@ export class ReportingService {
       },
       taxReport: {
         fiscalYear: `${now.getFullYear()}-${now.getFullYear() + 1}`,
-        taxRate: 22,
+        taxRate: Math.round(corporateTaxRate * 10000) / 100,
         rows: quarters.map((q) => ({
           label: q.quarter,
           invoiced: q.revenue,

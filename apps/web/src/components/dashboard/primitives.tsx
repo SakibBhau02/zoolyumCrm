@@ -20,13 +20,13 @@ export function InfoTip({ text, label = "What is this?" }: { text: string; label
       <button
         type="button"
         aria-label={label}
-        className="flex size-5 items-center justify-center rounded-full text-muted-foreground/60 transition-colors hover:bg-muted hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40"
+        className="flex size-6 items-center justify-center rounded-full text-muted-foreground/60 transition-colors hover:bg-muted hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40"
       >
         <Info className="size-3" />
       </button>
       <span
         role="tooltip"
-        className="pointer-events-none absolute left-1/2 top-full z-30 mt-1.5 hidden w-52 -translate-x-1/2 rounded-lg border border-border bg-card p-2.5 text-meta leading-relaxed text-muted-foreground shadow-lg group-hover/tip:block group-focus-within/tip:block"
+        className="pointer-events-none absolute left-1/2 top-full z-30 mt-1.5 hidden w-52 max-w-[min(13rem,calc(100vw-2rem))] -translate-x-1/2 rounded-lg border border-border bg-card p-2.5 text-meta leading-relaxed text-muted-foreground shadow-lg group-hover/tip:block group-focus-within/tip:block"
       >
         {text}
       </span>
@@ -102,7 +102,7 @@ export function KpiCard({
       <div className="flex items-start justify-between gap-2">
         <div className="flex min-w-0 items-center gap-2">
           <span className={cn("flex size-8 shrink-0 items-center justify-center rounded-xl", tone)}>{icon}</span>
-          <span className="min-w-0 text-micro font-bold uppercase leading-tight tracking-widest text-muted-foreground">
+          <span className="min-w-0 truncate text-micro font-bold uppercase leading-tight tracking-widest text-muted-foreground" title={label}>
             {label}
           </span>
         </div>

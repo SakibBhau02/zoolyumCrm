@@ -359,7 +359,7 @@ function FragmentRow({ t, i, expanded, hasChildren, childrenList, onToggleExpand
               </span>
             </div>
             <div className="flex flex-wrap items-center gap-1.5">
-              {t.project?.name ? <span className="inline-flex items-center gap-1 rounded-full border border-border/60 bg-muted/40 px-2 py-0.5 text-micro font-semibold text-muted-foreground lg:hidden"><FolderKanban className="size-3.5" />{t.project.name}</span> : <span className="text-micro text-muted-foreground/50 lg:hidden">No project</span>}
+              {t.project?.name ? <span className="inline-flex max-w-[180px] items-center gap-1 rounded-full border border-border/60 bg-muted/40 px-2 py-0.5 text-micro font-semibold text-muted-foreground lg:hidden" title={t.project.name}><FolderKanban className="size-3.5 shrink-0" /><span className="truncate">{t.project.name}</span></span> : <span className="text-micro text-muted-foreground/50 lg:hidden">No project</span>}
               {t.dueDate && <span className={cn("inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-micro font-bold lg:hidden", overdue ? "bg-rose-500/15 text-rose-400" : "bg-muted text-muted-foreground")}><CalendarDays className="size-3.5" />{dueLabel}</span>}
               {(t.estimatedHours != null || t.actualHours != null) && <span className="inline-flex items-center gap-1 rounded-full bg-primary/10 px-2 py-0.5 text-micro font-bold tabular-nums text-primary"><Timer className="size-3.5" />{Number(t.actualHours ?? 0).toFixed(1)}/{t.estimatedHours ?? "—"}h</span>}
               <span className="hidden items-center gap-1 text-micro tabular-nums text-muted-foreground group-hover:inline-flex"><MessageSquare className="size-3.5" />{t._count?.comments ?? 0} · <Timer className="size-3.5" />{t._count?.timeLogs ?? 0}{t.subtaskCount ? <> · <ListTodo className="size-3.5" />{t.subtaskCount}</> : null}</span>
@@ -369,7 +369,7 @@ function FragmentRow({ t, i, expanded, hasChildren, childrenList, onToggleExpand
         <Td className="hidden md:table-cell">{t.taskType ? <span className={cn("inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-micro font-bold", categoryTone(t.taskType))} title={categoryLabel(t.taskType)}><span className="size-1.5 rounded-full bg-current opacity-60" />{taskTypeLabel(t.taskType, t.taskSubType)}</span> : <span className="text-muted-foreground/50">—</span>}</Td>
         <Td><StatusBadge status={t.status} /></Td>
         <Td className="hidden sm:table-cell">
-          <Select aria-label={`Priority for ${t.title}`} value={t.priority} onChange={(e) => { e.stopPropagation(); apiFetch(`/tasks/${t.id}`, { method: "PATCH", body: JSON.stringify({ priority: e.target.value }) }).then(() => onChanged()).catch(() => {}); }} className="!w-28 !py-1" onClick={(e) => e.stopPropagation()}>
+          <Select aria-label={`Priority for ${t.title}`} value={t.priority} onChange={(e) => { e.stopPropagation(); apiFetch(`/tasks/${t.id}`, { method: "PATCH", body: JSON.stringify({ priority: e.target.value }) }).then(() => onChanged()).catch(() => {}); }} className="!w-24 !py-1" onClick={(e) => e.stopPropagation()}>
             {PRIORITIES.map((p) => (<option key={p} value={p}>{label(p)}</option>))}
           </Select>
         </Td>
@@ -1045,8 +1045,8 @@ function TasksPageInner() {
         className={cn("group relative cursor-pointer overflow-hidden rounded-xl border bg-card p-3 transition-all hover:-translate-y-0.5 hover:border-primary/30 hover:shadow-lg hover:shadow-primary/10", overdue ? "border-rose-500/30 bg-rose-500/[0.03]" : "border-border/60", dragId === t.id && "opacity-40")}>
         {/* Project breadcrumb — at-a-glance */}
         <div className="mb-1.5 flex items-center gap-1.5 text-micro font-semibold text-muted-foreground">
-          <span className={cn("inline-flex items-center gap-1 rounded-full border px-2 py-0.5", t.project?.name ? "border-border/60 bg-muted/40" : "border-dashed border-border bg-transparent")}>
-            <FolderKanban className="size-3.5" />{t.project?.name ?? "No project"}
+          <span className={cn("inline-flex max-w-[55%] items-center gap-1 truncate rounded-full border px-2 py-0.5", t.project?.name ? "border-border/60 bg-muted/40" : "border-dashed border-border bg-transparent")} title={t.project?.name ?? undefined}>
+            <FolderKanban className="size-3.5 shrink-0" /><span className="truncate">{t.project?.name ?? "No project"}</span>
           </span>
           <span className={cn("ml-auto inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-micro font-bold", categoryTone(t.taskType))} title={taskTypeLabel(t.taskType, t.taskSubType)}><span className="size-1.5 rounded-full bg-current opacity-60" />{taskTypeLabel(t.taskType, t.taskSubType)}</span>
         </div>
@@ -1123,7 +1123,7 @@ function TasksPageInner() {
             <div key={lane}>
               <div className="mb-2 flex items-center gap-2">
                 <span className="rounded-full bg-primary/15 px-2.5 py-1 text-meta font-bold text-primary">{lane}</span>
-                <span className="text-micro font-semibold text-muted-foreground">{shownTasks.filter((t) => laneKeyOf(t) === lane).length} tasks</span>
+                <span className="text-micro font-semibold text-muted-foreground">{shownTasks.filter((t) => laneKeyOf(t) === lane).length} {shownTasks.filter((t) => laneKeyOf(t) === lane).length === 1 ? "task" : "tasks"}</span>
               </div>
               <div className="-mx-4 overflow-x-auto px-4 pb-2 lg:mx-0 lg:overflow-visible lg:px-0">
                 <div className="flex min-w-max gap-3 lg:grid lg:min-w-0 lg:grid-cols-5">

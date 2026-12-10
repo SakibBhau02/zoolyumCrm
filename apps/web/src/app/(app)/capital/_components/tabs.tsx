@@ -648,7 +648,7 @@ export function InvoicesTab({ error, refresh, refreshKey, clients, onView, onNew
                         <p className="font-medium tabular-nums">{inv.invoiceNumber}</p>
                         <p className="text-meta text-muted-foreground">{label(inv.invoiceType ?? "INVOICE")}</p>
                       </Td>
-                      <Td className="text-muted-foreground">{inv.client.companyName}</Td>
+                      <Td className="max-w-[220px] text-muted-foreground"><span className="block truncate" title={inv.client.companyName}>{inv.client.companyName}</span></Td>
                       <Td>
                         <p className="text-meta">{formatDate(inv.issueDate)}</p>
                         <p className="text-meta text-muted-foreground">

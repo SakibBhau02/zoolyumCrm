@@ -1700,7 +1700,7 @@ export default function AccountsPage() {
             )}
           </button>
 
-          <div className="scroll-x scroll-x-hint items-center gap-2 sm:ml-auto sm:overflow-visible">
+          <div className="flex max-w-full flex-wrap items-center gap-2 sm:ml-auto">
             <Select
               value={sortValue}
               onChange={(e) => {
@@ -1981,7 +1981,7 @@ export default function AccountsPage() {
                               </button>
                             </Td>
                             <Td>
-                              <div className="flex items-center justify-end gap-1 opacity-0 transition-opacity group-hover:opacity-100 focus-within:opacity-100">
+                              <div className="flex items-center justify-end gap-1 opacity-100 transition-opacity focus-within:opacity-100 lg:opacity-0 lg:group-hover:opacity-100">
                                 {contact?.phone && (
                                   <QuickIcon href={`tel:${contact.phone}`} label={`Call ${contact.name}`}>
                                     <Phone className="size-3.5" />

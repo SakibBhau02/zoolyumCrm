@@ -1444,6 +1444,14 @@ export default function PulsePage() {
   const [pulseTab, setPulseTab] = useState<PulseTab>(readTab(searchParams.get("tab")));
   const [view, setView] = useState<"board" | "table" | "grid">("board");
   const [filtersOpen, setFiltersOpen] = useState(false);
+  useEffect(() => {
+    if (!filtersOpen) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setFiltersOpen(false);
+    };
+    document.addEventListener("keydown", onKey);
+    return () => document.removeEventListener("keydown", onKey);
+  }, [filtersOpen]);
 
   // sync tab -> URL (?tab=...) for redirect/deep-link + back-button
   const setPulseTabWithUrl = useCallback(
@@ -1461,6 +1469,7 @@ export default function PulsePage() {
   }, [searchParams]);
   const [followUpDue, setFollowUpDue] = useState("");
   const [createdAfter, setCreatedAfter] = useState("");
+  const [sort, setSort] = useState("newest");
   const [catOpen, setCatOpen] = useState(false);
   const [quickLogLead, setQuickLogLead] = useState<PulseWorkItem | null>(null);
   const [draggingId, setDraggingId] = useState<string | null>(null);
@@ -1726,8 +1735,9 @@ export default function PulsePage() {
     if (minScore) p.set("minScore", minScore);
     if (followUpDue) p.set("followUpDue", followUpDue);
     if (createdAfter) p.set("createdAfter", createdAfter);
+    p.set("sort", sort);
     return p.toString();
-  }, [debouncedQ, source, vertical, temperature, categoryId, starredOnly, priority, ownerId, minScore, followUpDue, createdAfter]);
+  }, [debouncedQ, source, vertical, temperature, categoryId, starredOnly, priority, ownerId, minScore, followUpDue, createdAfter, sort]);
 
   const PAGE_SIZE = 100;
   const {
@@ -2384,7 +2394,7 @@ export default function PulsePage() {
               {filtersOpen && (
                 <>
                   <div className="fixed inset-0 z-20" onClick={() => setFiltersOpen(false)} />
-                  <div className="absolute left-0 top-full z-30 mt-2 w-[min(92vw,640px)] overflow-hidden rounded-2xl border border-border/70 bg-card shadow-2xl shadow-black/25">
+                  <div className="absolute left-0 top-full z-30 mt-2 w-[min(92vw,640px)] overflow-hidden rounded-2xl border border-border/70 bg-card shadow-2xl shadow-black/25 max-sm:fixed max-sm:inset-x-3 max-sm:top-[4.5rem] max-sm:mt-0 max-sm:w-auto max-sm:max-h-[calc(100dvh-6rem)] max-sm:overflow-y-auto">
                     <div className="flex items-center justify-between border-b border-border/60 px-4 py-2.5">
                       <p className="flex items-center gap-1.5 text-body font-bold tracking-[0.08em] text-foreground uppercase">
                         <SlidersHorizontal className="size-3.5" /> Filters
@@ -2536,6 +2546,14 @@ export default function PulsePage() {
               )}
             </div>
             <div className="ml-auto flex items-center gap-2">
+              <Select aria-label="Sort leads" value={sort} onChange={(e) => setSort(e.target.value)} className="!w-44 !py-1.5 text-body">
+                <option value="newest">Newest first</option>
+                <option value="oldest">Oldest first</option>
+                <option value="name-asc">Name A–Z</option>
+                <option value="name-desc">Name Z–A</option>
+                <option value="score">Score high → low</option>
+                <option value="priority">Priority</option>
+              </Select>
               <Segmented
                 value={view}
                 onChange={setView}
@@ -2572,6 +2590,11 @@ export default function PulsePage() {
           </div>
         ) : leadsErr ? (
           <EmptyState title={leadsErrMsg ?? "Failed to load leads"} />
+        ) : leads && leads.length === 0 ? (
+          <EmptyState
+            title={debouncedQ ? `No leads match "${debouncedQ}"` : "No leads yet"}
+            hint={debouncedQ || activeFilters.length ? "Try a different search, or clear the filters above." : "Add your first lead to start the pipeline."}
+          />
         ) : view === "board" ? (
           <FadeIn>
             <div className="flex gap-3 overflow-x-auto pb-3">
@@ -2891,7 +2914,7 @@ export default function PulsePage() {
           </FadeIn>
         ) : (
           <FadeIn>
-            <TableShell noScroll footer={<span className="text-body-lg text-muted-foreground">{tableLeads.length} leads</span>}>
+            <TableShell footer={<span className="text-body-lg text-muted-foreground">{tableLeads.length} leads</span>}>
               <table className="w-full">
                 <THead>
                   <Th className="w-8">
@@ -2917,6 +2940,9 @@ export default function PulsePage() {
                   <Th>Stage</Th>
                 </THead>
                 <tbody>
+                  {tableLeads.length === 0 && (
+                    <tr><td colSpan={11} className="px-5 py-10 text-center text-body text-muted-foreground">{debouncedQ ? `No leads match "${debouncedQ}"` : "No leads match these filters"}</td></tr>
+                  )}
                   {tableLeads.map((l, ti) => {
                     const overdue = l.nextFollowUpAt && new Date(l.nextFollowUpAt).getTime() < Date.now() && l.stage !== "WON" && l.stage !== "LOST";
                     return (

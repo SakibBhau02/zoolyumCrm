@@ -167,7 +167,7 @@ export default function ReportsPage() {
   const { data: perf, error: perfErr, loading: perfLoading } = useApi<any>(
     tab === "performance" ? `/insight/report/performance?t=${perfReload.key}` : null
   );
-  const { data: metrics, error: metricsErr } = useApi<any[]>(
+  const { data: metrics, error: metricsErr, loading: metricsLoading } = useApi<any[]>(
     tab === "correlations" ? `/insight/metrics?t=${corrReload.key}` : null
   );
   const { data: corrData, error: corrErr } = useApi<any[]>(
@@ -580,7 +580,7 @@ export default function ReportsPage() {
                 </TableShell>
               )}
               <p className="mt-3 text-meta text-muted-foreground">
-                Estimated tax @ {Math.round(tax.taxRate * 100)}% of net (collected − expenses).
+                Estimated tax @ {Math.round(tax.taxRate * 100)}% of taxable profit (accrual revenue − expenses).
               </p>
             </>
           )}
@@ -671,10 +671,12 @@ export default function ReportsPage() {
                 <FadeIn className="xl:col-span-2">
                   <CardShell>
                     <SectionTitle title="Metric Snapshots" subtitle="Invoiced vs collected from snapshots" />
-                    {trendData.length ? (
+                    {metricsLoading ? (
+                      <SkeletonBlock className="h-60" />
+                    ) : trendData.length ? (
                       <RevenueAreaChart data={trendData} />
                     ) : (
-                      <SkeletonBlock className="h-60" />
+                      <EmptyState title="No monthly snapshots yet" hint="Invoiced vs collected history appears here once monthly metrics are captured" />
                     )}
                   </CardShell>
                 </FadeIn>
@@ -708,9 +710,11 @@ export default function ReportsPage() {
                           </div>
                         </div>
                       ))}
-                      {!corr?.length && (
+                      {corrData == null && !corrErr ? (
+                        <SkeletonBlock className="h-24" />
+                      ) : !corr?.length ? (
                         <p className="text-body text-muted-foreground">No insights yet — data history accumulates</p>
-                      )}
+                      ) : null}
                     </div>
                   </CardShell>
                 </FadeIn>

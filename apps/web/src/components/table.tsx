@@ -1,14 +1,34 @@
 "use client";
 
 import { motion } from "framer-motion";
+import { useEffect, useRef, useState } from "react";
 import { cn } from "./shared";
 
 const EASE = [0.22, 1, 0.36, 1] as const;
 
 export function TableShell({ children, footer, noScroll, hideScrollbar, scrollY }: { children: React.ReactNode; footer?: React.ReactNode; noScroll?: boolean; hideScrollbar?: boolean; scrollY?: boolean }) {
+  const scrollRef = useRef<HTMLDivElement>(null);
+  const [canScrollRight, setCanScrollRight] = useState(false);
+  useEffect(() => {
+    const el = scrollRef.current;
+    if (!el || noScroll) return;
+    const update = () => setCanScrollRight(el.scrollWidth > el.clientWidth + 4 && el.scrollLeft < el.scrollWidth - el.clientWidth - 4);
+    update();
+    el.addEventListener("scroll", update, { passive: true });
+    const ro = typeof ResizeObserver !== "undefined" ? new ResizeObserver(update) : null;
+    ro?.observe(el);
+    window.addEventListener("resize", update);
+    return () => {
+      el.removeEventListener("scroll", update);
+      ro?.disconnect();
+      window.removeEventListener("resize", update);
+    };
+  }, [noScroll, children]);
   return (
     <div className="card-lift overflow-hidden rounded-2xl border border-border/60 bg-card shadow-sm">
+      <div className="relative">
       <div
+        ref={scrollRef}
         className={
           noScroll
             ? "overflow-hidden"
@@ -20,6 +40,12 @@ export function TableShell({ children, footer, noScroll, hideScrollbar, scrollY 
         // to pin against; without it the page scrolls and the header slips away.
         style={scrollY && !noScroll ? { maxHeight: "min(70vh, 640px)", overflowY: "auto" } : undefined}
       >{children}</div>
+      {/* Right-edge fade: wide tables (nowrap cells) extend past the card;
+          without a hint the last columns — often Actions — look missing. */}
+      {canScrollRight && (
+        <div aria-hidden className="pointer-events-none absolute inset-y-0 right-0 z-10 w-12 bg-gradient-to-l from-card to-transparent" />
+      )}
+      </div>
       {footer && (
         <div className="flex items-center justify-between gap-2 border-t border-border/60 px-4 py-3 sm:px-5">
           {footer}

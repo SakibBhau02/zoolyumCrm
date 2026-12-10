@@ -654,6 +654,39 @@ export class ControlService {
     for (const key of Object.keys(DEFAULT_SETTINGS)) {
       merged[key] = (settings as any)[key] ?? (DEFAULT_SETTINGS as any)[key];
     }
+    // companyProfile drift fix: the stored value can be `{}` (seeded empty),
+    // and `??` above lets that empty object shadow the defaults, so the
+    // Control → Company Profile form rendered blank while BrandingConfig
+    // (invoices/PDFs) held the real identity. When the stored profile has
+    // no real values, serve defaults overlaid with the branding record;
+    // otherwise fill any missing fields from defaults.
+    {
+      const storedProfile: any = (settings as any).companyProfile ?? {};
+      const hasValues = storedProfile && typeof storedProfile === "object"
+        ? Object.values(storedProfile).some((v) => (typeof v === "string" ? v.trim() !== "" : v != null && v !== ""))
+        : false;
+      if (!hasValues) {
+        const branding = await getBrandingConfig(this.prisma).catch(() => null);
+        const profile: any = {
+          ...DEFAULT_SETTINGS.companyProfile,
+          ...(branding
+            ? {
+                companyName: branding.appName ?? undefined,
+                companyLogo: branding.logoUrl ?? undefined,
+                website: branding.website ?? undefined,
+                businessEmail: branding.email ?? undefined,
+                phone: branding.phone ?? undefined,
+                taxId: branding.taxId ?? undefined,
+                address: branding.address ?? undefined,
+              }
+            : {}),
+        };
+        for (const k of Object.keys(profile)) if (profile[k] === undefined) delete profile[k];
+        merged.companyProfile = profile;
+      } else {
+        merged.companyProfile = { ...DEFAULT_SETTINGS.companyProfile, ...storedProfile };
+      }
+    }
     const email = { ...DEFAULT_EMAIL, ...(admin.email ?? {}) } as any;
     const hasSmtpPassword = !!email.smtpPasswordEnc;
     delete email.smtpPasswordEnc;

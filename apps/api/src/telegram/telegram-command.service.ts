@@ -140,7 +140,10 @@ export class TelegramCommandService {
     }
     const title = String(chat?.title ?? "");
     try {
-      await this.config.updateConfig({ defaultChatId: chatId, groupTitle: title, groupMentions: true } as any);
+      // Connecting the group must NOT switch on mention echoes: assignment
+      // notifications belong to the assigned person only (in-app + DM).
+      // Group mentions stay opt-in via Control → Telegram.
+      await this.config.updateConfig({ defaultChatId: chatId, groupTitle: title } as any);
     } catch {
       return; // token/permission problem — /start would report it to the user
     }
@@ -151,7 +154,7 @@ export class TelegramCommandService {
         title ? `Group: <b>${h(title)}</b>` : "",
         `Chat id: <code>${h(chatId)}</code>`,
         "",
-        "Zoolyum broadcasts, notifications and @mentions will arrive here. Manage it in Control → Telegram.",
+        "Zoolyum broadcasts will arrive here. Assignment notifications go only to the assigned person — turn on group mention alerts in Control → Telegram only if you want them echoed here.",
       ]
         .filter(Boolean)
         .join("\n")
@@ -179,7 +182,8 @@ export class TelegramCommandService {
     }
     const title = String(msg.chat?.title ?? "");
     try {
-      await this.config.updateConfig({ defaultChatId: groupChatId, groupTitle: title, groupMentions: true });
+      // Same rule as the other connect path: never auto-enable group echoes.
+      await this.config.updateConfig({ defaultChatId: groupChatId, groupTitle: title });
     } catch (e: any) {
       return this.reply(groupChatId, `Could not save the group: ${h(e?.message ?? "unknown error")}`);
     }
@@ -190,7 +194,7 @@ export class TelegramCommandService {
         title ? `Group: <b>${h(title)}</b>` : "",
         `Chat id: <code>${h(groupChatId)}</code>`,
         "",
-        "Zoolyum broadcasts and @mentions will arrive here. You can turn mention alerts off in Control → Telegram.",
+        "Zoolyum broadcasts will arrive here. Assignment notifications go only to the assigned person — mention alerts are off unless you enable them in Control → Telegram.",
       ]
         .filter(Boolean)
         .join("\n")
