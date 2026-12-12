@@ -791,7 +791,14 @@ export interface ProjectReport {
   status: ReportStatus;
   completed: ReportDeliverableItem[];
   pending: ReportDeliverableItem[];
-  billing: { invoiced: number; collected: number; outstanding: number } | null;
+  billing: {
+    invoiced: number;
+    collected: number;
+    outstanding: number;
+    currency?: string;
+    byCurrency?: { currency: string; invoiced: number; collected: number; outstanding: number }[];
+    note?: string;
+  } | null;
   pmNotes: string | null;
   groupBy?: ReportGrouping | null;
   campaignId?: string | null;

@@ -13,6 +13,7 @@ import { PrismaService } from "../prisma/prisma.service";
 import { NotificationsService } from "../notifications/notifications.service";
 import { CacheService } from "../cache/cache.service";
 import { CapitalService } from "../capital/capital.service";
+import { invoiceTotals } from "../capital/finance-kernel";
 import { ScoringService } from "../scoring/scoring.service";
 import { CreateReferenceDto } from "./dto/create-reference.dto";
 import { CreateProjectDto } from "./dto/create-project.dto";
@@ -1650,13 +1651,16 @@ export class FlowService {
             this.prisma.project.findUnique({ where: { id: projectId }, select: { clientId: true } }),
             this.prisma.campaign.findUnique({
               where: { id: dto.campaignId },
-              select: { id: true, clientId: true },
+              select: { id: true, clientId: true, projectId: true },
             }),
           ]);
           if (!project) throw new NotFoundException("Project not found");
           if (!campaign) throw new NotFoundException("Campaign not found");
           if (campaign.clientId !== project.clientId) {
             throw new BadRequestException("This campaign belongs to a different client");
+          }
+          if (campaign.projectId && campaign.projectId !== projectId) {
+            throw new BadRequestException("This campaign belongs to a different project of the same client");
           }
           campaignMemo?.set(campaign.id, campaign.id);
           campaignId = campaign.id;
@@ -1745,6 +1749,13 @@ export class FlowService {
       orderBy: { sortOrder: "desc" },
     });
     const data = await this.deliverableFields(projectId, dto);
+    // Tasks connect by single FK: linking a task steals it from its previous
+    // deliverable — remember the victims so their status re-syncs too.
+    const victimIds = taskIds.length
+      ? (await this.prisma.task.findMany({ where: { id: { in: taskIds } }, select: { deliverableId: true } }))
+          .map((t) => t.deliverableId)
+          .filter((v): v is string => !!v)
+      : [];
     const d = await this.prisma.projectDeliverable.create({
       data: {
         projectId,
@@ -1764,8 +1775,15 @@ export class FlowService {
     });
     // A new deliverable may fall inside an already-fixed shoot day.
     await this.flowShoots.resyncProjectAutoLinks(projectId);
+    // Linked tasks drive status — sync now (previously the row stayed
+    // PENDING until the next board change), victims included.
+    if (taskIds.length) {
+      await syncDeliverableStatus(this.prisma, d.id).catch(() => {});
+      for (const vid of new Set(victimIds)) await syncDeliverableStatus(this.prisma, vid).catch(() => {});
+    }
     await this.invalidateProjects();
-    return d;
+    const fresh = await this.prisma.projectDeliverable.findUnique({ where: { id: d.id }, include: this.deliverableInclude });
+    return fresh ?? d;
   }
 
   /** Paste mode — "8 graphics + 4 videos" in one submit. */
@@ -1815,8 +1833,14 @@ export class FlowService {
     if (start && due && due < start) {
       throw new BadRequestException("Due date cannot be before the start date");
     }
+    let victimIds: string[] = [];
     if (dto.taskIds !== undefined) {
       await this.assertTasksInProject(existing.projectId, dto.taskIds);
+      victimIds = dto.taskIds.length
+        ? (await this.prisma.task.findMany({ where: { id: { in: dto.taskIds } }, select: { deliverableId: true } }))
+            .map((t) => t.deliverableId)
+            .filter((v): v is string => !!v && v !== deliverableId)
+        : [];
       data.tasks = { set: dto.taskIds.map((id) => ({ id })) };
     }
     if (dto.shootIds !== undefined) {
@@ -1839,6 +1863,7 @@ export class FlowService {
     // must stamp the completion date the reports rely on.
     if (dto.taskIds !== undefined || dto.status !== undefined) {
       await syncDeliverableStatus(this.prisma, deliverableId);
+      for (const vid of new Set(victimIds)) await syncDeliverableStatus(this.prisma, vid).catch(() => {});
     }
     // Moving the shoot window or changing the planned days changes which shoot
     // days cover this deliverable. Manual links are preserved.
@@ -1878,7 +1903,9 @@ export class FlowService {
 
     const deliverables = await this.prisma.projectDeliverable.findMany({
       where: { id: { in: dto.deliverableIds }, projectId },
-      include: { tasks: { select: { id: true } } },
+      // Archived tasks are retired records — they must not block assigning a
+      // fresh task forever (the UI counts archived-filtered tasks too).
+      include: { tasks: { where: { archivedAt: null }, select: { id: true } } },
       orderBy: { sortOrder: "asc" },
     });
     const foundIds = new Set(deliverables.map((d) => d.id));
@@ -2279,18 +2306,45 @@ export class FlowService {
       where: {
         projectId,
         issueDate: { gte: start, lte: end },
-        status: { notIn: ["CANCELLED", "VOID"] },
+        // DRAFT was never billed — including it overstated invoiced.
+        status: { notIn: ["CANCELLED", "VOID", "DRAFT"] },
       },
       include: {
         lineItems: true,
         payments: { where: { paymentDate: { gte: start, lte: end } } },
       },
     });
-    const invoiced = invoices.reduce(
-      (s, i) => s + i.lineItems.reduce((x, l) => x + Number(l.amount), 0),
-      0
-    );
-    const collected = invoices.reduce((s, i) => s + i.payments.reduce((x, p) => x + Number(p.amount), 0), 0);
+    // Money truth: invoice grand totals (tax/discount/shipping included),
+    // BDT-converted per invoice FX (exchangeRate fallback 1); payments count
+    // IN as collected and REFUND as negative — OUT/other types are not
+    // collections. Per-currency splits ride along for the PDF/card.
+    const fxOf = (i: any) => { const r = Number(i.exchangeRate ?? 1); return Number.isFinite(r) && r > 0 ? r : 1; };
+    let invoiced = 0;
+    let collected = 0;
+    const byCurrency = new Map<string, { currency: string; invoiced: number; collected: number }>();
+    for (const i of invoices) {
+      const cur = String((i as any).currency ?? project.currency ?? "BDT");
+      const totals = invoiceTotals(i as any);
+      const grandBdt = Number((totals as any).grandBdt ?? totals.grand ?? 0) || Number(totals.grand ?? 0) * fxOf(i);
+      invoiced += grandBdt;
+      let invCollected = 0;
+      for (const p of i.payments as any[]) {
+        const amt = Number(p.amount ?? 0) * fxOf(i);
+        if (p.type === "REFUND") invCollected -= amt;
+        else if (!p.type || p.type === "IN") invCollected += amt;
+      }
+      collected += invCollected;
+      const bucket = byCurrency.get(cur) ?? { currency: cur, invoiced: 0, collected: 0 };
+      bucket.invoiced += Number(totals.grand ?? 0);
+      bucket.collected += invCollected / fxOf(i);
+      byCurrency.set(cur, bucket);
+    }
+    const billingByCurrency = [...byCurrency.values()].map((b) => ({
+      currency: b.currency,
+      invoiced: Math.round(b.invoiced * 100) / 100,
+      collected: Math.round(b.collected * 100) / 100,
+      outstanding: Math.round(Math.max(b.invoiced - b.collected, 0) * 100) / 100,
+    }));
 
     const periodLabel =
       project.reportFrequency === "15-days"
@@ -2341,7 +2395,14 @@ export class FlowService {
         generatedById: userId,
         completed,
         pending,
-        billing: { invoiced, collected, outstanding: Math.max(invoiced - collected, 0) },
+        billing: {
+          invoiced: Math.round(invoiced * 100) / 100,
+          collected: Math.round(collected * 100) / 100,
+          outstanding: Math.round(Math.max(invoiced - collected, 0) * 100) / 100,
+          currency: project.currency ?? "BDT",
+          byCurrency: billingByCurrency,
+          note: "BDT totals converted at each invoice's FX rate; DRAFT/Cancelled excluded.",
+        },
         groupBy: dto.groupBy ?? "CAMPAIGN",
         campaignId: dto.campaignId ?? null,
         campaignLabel,
@@ -2773,7 +2834,17 @@ export class FlowService {
       for (const p of due) {
         try {
           const end = new Date();
-          const start = p.nextReportDate ? new Date(p.nextReportDate) : new Date(end.getTime() - 30 * DAY);
+          const days0 = p.reportFrequency === "15-days" ? 15 : 30;
+          // Period = (previous report's end, now]. The old cursor logic set
+          // start = nextReportDate (= previous end + freq) and end = now,
+          // collapsing every automatic report to ~1 day and leaving the
+          // rest of the window uncovered.
+          const lastReport = await this.prisma.projectReport.findFirst({
+            where: { projectId: p.id },
+            orderBy: { periodEnd: "desc" },
+            select: { periodEnd: true },
+          });
+          const start = lastReport?.periodEnd ? new Date(lastReport.periodEnd) : new Date(end.getTime() - days0 * DAY);
           // Dedupe: a previous run may have created the report and failed to
           // advance the cursor. Never send the same period twice.
           const already = await this.prisma.projectReport.findFirst({

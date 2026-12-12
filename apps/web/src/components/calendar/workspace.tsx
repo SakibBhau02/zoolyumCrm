@@ -78,8 +78,8 @@ type ModalState =
   | { kind: "quick" }
   | { kind: "post"; id?: string; date?: string; time?: string }
   | { kind: "event"; id?: string; date?: string; time?: string }
-  | { kind: "flight" }
-  | { kind: "campaign" };
+  | { kind: "flight"; data?: any }
+  | { kind: "campaign"; data?: any };
 
 export function CalendarWorkspace({ fixedClientId }: { fixedClientId?: string }) {
   const { user } = useAuth();
@@ -466,6 +466,8 @@ export function CalendarWorkspace({ fixedClientId }: { fixedClientId?: string })
           clients={clients}
           onNewCampaign={() => setModal({ kind: "campaign" })}
           onNewFlight={() => setModal({ kind: "flight" })}
+          onEditCampaign={(c) => setModal({ kind: "campaign", data: c })}
+          onEditFlight={(f) => setModal({ kind: "flight", data: f })}
           onRefresh={reload}
         />
       )}
@@ -530,11 +532,19 @@ export function CalendarWorkspace({ fixedClientId }: { fixedClientId?: string })
               campaigns={timeline.campaigns}
               flights={timeline.flights}
               clients={clients}
-              onOpenFlight={(f) => {
+              onOpenFlight={async (f) => {
                 const item = feed?.items.find((i) => i.source === "AD_FLIGHT" && i.sourceId === f.id);
-                if (item) setDrawer(item);
+                if (item) {
+                  setDrawer(item);
+                  return;
+                }
+                // Flight fell out of the feed (source off / truncated) — fetch
+                // it directly and open the editor instead of silently no-oping.
+                const fresh = await apiFetch<any>(`/calendar/flights/${f.id}`).catch(() => null);
+                if (fresh) setModal({ kind: "flight", data: fresh });
               }}
               onNewCampaign={() => setModal({ kind: "campaign" })}
+              onEditCampaign={(c) => setModal({ kind: "campaign", data: c })}
               onOpenClient={(id) => openClient(id)}
             />
           ) : (
@@ -685,10 +695,10 @@ export function CalendarWorkspace({ fixedClientId }: { fixedClientId?: string })
         />
       )}
       {modal.kind === "flight" && (
-        <FlightForm open clients={clients} campaigns={campaigns} onSaved={reload} onClose={() => setModal({ kind: "none" })} />
+        <FlightForm open clients={clients} campaigns={campaigns} initial={modal.data} onSaved={reload} onClose={() => setModal({ kind: "none" })} />
       )}
       {modal.kind === "campaign" && (
-        <CampaignForm open clients={clients} projects={projects} onSaved={reload} onClose={() => setModal({ kind: "none" })} />
+        <CampaignForm open clients={clients} projects={projects} initial={modal.data} onSaved={reload} onClose={() => setModal({ kind: "none" })} />
       )}
     </div>
   );

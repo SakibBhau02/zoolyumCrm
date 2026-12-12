@@ -507,10 +507,24 @@ export function FlightForm({
   open,
   clients,
   campaigns,
+  initial,
   onSaved,
   onClose,
-}: Pick<Base, "clients" | "campaigns" | "onSaved" | "onClose"> & { open: boolean }) {
-  const [f, setF] = useState<any>({
+}: Pick<Base, "clients" | "campaigns" | "onSaved" | "onClose"> & { open: boolean; initial?: any }) {
+  const editing = !!initial?.id;
+  const [f, setF] = useState<any>(() => initial?.id ? {
+    name: initial.name ?? "",
+    clientId: initial.clientId ?? "",
+    campaignId: initial.campaignId ?? "",
+    platform: initial.platform ?? "FACEBOOK",
+    objective: initial.objective ?? "leads",
+    startDate: String(initial.startDate ?? initial.start ?? "").slice(0, 10) || todayISO(),
+    endDate: String(initial.endDate ?? initial.end ?? "").slice(0, 10) || todayISO(),
+    dailyBudget: initial.dailyBudget != null ? String(initial.dailyBudget) : "",
+    totalBudget: initial.totalBudget != null ? String(initial.totalBudget) : "",
+    status: initial.status ?? "PLANNED",
+    creativeNote: initial.creativeNote ?? "",
+  } : {
     name: "",
     clientId: "",
     campaignId: "",
@@ -532,8 +546,8 @@ export function FlightForm({
     setBusy(true);
     setErr(null);
     try {
-      await apiFetch("/calendar/flights", {
-        method: "POST",
+      await apiFetch(editing ? `/calendar/flights/${initial.id}` : "/calendar/flights", {
+        method: editing ? "PATCH" : "POST",
         body: JSON.stringify({
           ...f,
           name: f.name.trim(),
@@ -552,7 +566,7 @@ export function FlightForm({
   };
 
   return (
-    <Modal open={open} onClose={onClose} title="New ad flight" subtitle="Which ad runs, on which days, at what daily budget." size="lg">
+    <Modal open={open} onClose={onClose} title={editing ? "Edit ad flight" : "New ad flight"} subtitle="Which ad runs, on which days, at what budget. Total budget wins over daily × days when both are set." size="lg">
       <form onSubmit={save} className="flex flex-col gap-3.5">
         <Field label="Name" required>
           <Input value={f.name} onChange={(e) => setF({ ...f, name: e.target.value })} placeholder="Admission retargeting — Meta" autoFocus />
@@ -590,7 +604,7 @@ export function FlightForm({
             <Input type="date" value={f.endDate} onChange={(e) => setF({ ...f, endDate: e.target.value })} />
           </Field>
         </div>
-        <div className="grid grid-cols-3 gap-3">
+        <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
           <Field label="Daily budget (৳)">
             <Input type="number" min={0} value={f.dailyBudget} onChange={(e) => setF({ ...f, dailyBudget: e.target.value })} placeholder="2500" />
           </Field>
@@ -604,12 +618,19 @@ export function FlightForm({
               ))}
             </Select>
           </Field>
+          <Field label="Status">
+            <Select value={f.status} onChange={(e) => setF({ ...f, status: e.target.value })}>
+              {["PLANNED", "LIVE", "PAUSED", "ENDED", "CANCELLED"].map((s) => (
+                <option key={s} value={s}>{label(s)}</option>
+              ))}
+            </Select>
+          </Field>
         </div>
         <Field label="Creative note">
           <Textarea value={f.creativeNote} onChange={(e) => setF({ ...f, creativeNote: e.target.value })} className="min-h-14" placeholder="Carousel of campus photos + testimonial video" />
         </Field>
         {err && <p className="text-[12px] font-medium text-rose-500">{err}</p>}
-        <FormActions busy={busy} cancel={onClose} submitLabel="Create flight" />
+        <FormActions busy={busy} cancel={onClose} submitLabel={editing ? "Save changes" : "Create flight"} />
       </form>
     </Modal>
   );
@@ -619,10 +640,23 @@ export function CampaignForm({
   open,
   clients,
   projects,
+  initial,
   onSaved,
   onClose,
-}: Pick<Base, "clients" | "projects" | "onSaved" | "onClose"> & { open: boolean }) {
-  const [f, setF] = useState<any>({
+}: Pick<Base, "clients" | "projects" | "onSaved" | "onClose"> & { open: boolean; initial?: any }) {
+  const editing = !!initial?.id;
+  const [f, setF] = useState<any>(() => initial?.id ? {
+    name: initial.name ?? "",
+    clientId: initial.clientId ?? "",
+    projectId: initial.projectId ?? "",
+    objective: initial.objective ?? "leads",
+    status: initial.status ?? "PLAN",
+    startDate: String(initial.startDate ?? initial.start ?? "").slice(0, 10) || todayISO(),
+    endDate: String(initial.endDate ?? initial.end ?? "").slice(0, 10) || todayISO(),
+    totalBudget: initial.totalBudget != null ? String(initial.totalBudget) : "",
+    platforms: Array.isArray(initial.platforms) ? initial.platforms : [],
+    notes: initial.notes ?? "",
+  } : {
     name: "",
     clientId: "",
     projectId: "",
@@ -643,8 +677,8 @@ export function CampaignForm({
     setBusy(true);
     setErr(null);
     try {
-      await apiFetch("/calendar/campaigns", {
-        method: "POST",
+      await apiFetch(editing ? `/calendar/campaigns/${initial.id}` : "/calendar/campaigns", {
+        method: editing ? "PATCH" : "POST",
         body: JSON.stringify({
           ...f,
           name: f.name.trim(),
@@ -662,7 +696,7 @@ export function CampaignForm({
   };
 
   return (
-    <Modal open={open} onClose={onClose} title="New campaign" subtitle="A campaign groups posts, ad flights and a budget for one client." size="lg">
+    <Modal open={open} onClose={onClose} title={editing ? "Edit campaign" : "New campaign"} subtitle="A campaign groups posts, ad flights and a budget for one client." size="lg">
       <form onSubmit={save} className="flex flex-col gap-3.5">
         <Field label="Name" required>
           <Input value={f.name} onChange={(e) => setF({ ...f, name: e.target.value })} placeholder="Admission 2027 — Wave 1" autoFocus />
@@ -719,7 +753,7 @@ export function CampaignForm({
           <Textarea value={f.notes} onChange={(e) => setF({ ...f, notes: e.target.value })} className="min-h-14" />
         </Field>
         {err && <p className="text-[12px] font-medium text-rose-500">{err}</p>}
-        <FormActions busy={busy} cancel={onClose} submitLabel="Create campaign" />
+        <FormActions busy={busy} cancel={onClose} submitLabel={editing ? "Save changes" : "Create campaign"} />
       </form>
     </Modal>
   );

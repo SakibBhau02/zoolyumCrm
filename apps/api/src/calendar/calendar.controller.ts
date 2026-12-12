@@ -267,6 +267,11 @@ export class CalendarController {
     return this.ads.createCampaign(dto);
   }
 
+  @Get("campaigns/:id")
+  getCampaign(@Param("id") id: string) {
+    return this.ads.getCampaign(id);
+  }
+
   @Patch("campaigns/:id")
   updateCampaign(@Param("id") id: string, @Body() dto: any) {
     return this.ads.updateCampaign(id, dto);
@@ -285,6 +290,11 @@ export class CalendarController {
   @Post("flights")
   createFlight(@Body() dto: any) {
     return this.ads.createFlight(dto);
+  }
+
+  @Get("flights/:id")
+  getFlight(@Param("id") id: string) {
+    return this.ads.getFlight(id);
   }
 
   @Patch("flights/:id")

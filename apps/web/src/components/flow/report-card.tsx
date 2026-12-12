@@ -18,7 +18,7 @@ import {
   Users,
 } from "lucide-react";
 import { apiFetch } from "@/lib/api";
-import { formatDate, timeAgo } from "@/lib/format";
+import { formatBDT, formatDate, timeAgo } from "@/lib/format";
 import { Btn } from "@/components/table";
 import { Textarea } from "@/components/ui";
 import { cn } from "@/components/shared";
@@ -83,12 +83,33 @@ const groupItems = (
   items: ReportDeliverableItem[],
   groupBy: ReportGrouping | null | undefined
 ) => {
-  const map = new Map<string, ReportDeliverableItem[]>();
+  // Campaigns key by ID (two same-name campaigns must not merge); other axes
+  // key by label. Returns { label, items } so group headings can render —
+  // the chosen groupBy used to be computed then flattened away.
+  const map = new Map<string, { label: string; items: ReportDeliverableItem[] }>();
   for (const item of items) {
-    const key = groupOf(item, groupBy);
-    map.set(key, [...(map.get(key) ?? []), item]);
+    const label = groupOf(item, groupBy);
+    const key = !groupBy || groupBy === "CAMPAIGN" ? (item.campaignId ?? "__none") : label;
+    const bucket = map.get(key) ?? { label, items: [] };
+    bucket.items.push(item);
+    map.set(key, bucket);
   }
-  return [...map.entries()];
+  return [...map.values()];
+};
+
+const sliceGroups = (
+  groups: { label: string; items: ReportDeliverableItem[] }[],
+  cap: number
+) => {
+  let left = cap;
+  const out: { label: string; items: ReportDeliverableItem[] }[] = [];
+  for (const g of groups) {
+    if (left <= 0) break;
+    const items = g.items.slice(0, left);
+    left -= items.length;
+    out.push({ label: g.label, items });
+  }
+  return out;
 };
 
 const monthShort = (value: string) =>
@@ -264,10 +285,8 @@ export function ReportCard({
   const taskPct = tasks?.total ? Math.round((tasks.done / tasks.total) * 100) : 0;
   const periodLength = periodDays(report.periodStart, report.periodEnd);
   const visibleShoots = showAllShoots ? shoots : shoots.slice(0, 5);
-  const flatCompleted = deliveredGroups.flatMap(([, items]) => items);
-  const flatPending = pendingGroups.flatMap(([, items]) => items);
-  const completedVisible = showAllWork ? flatCompleted : flatCompleted.slice(0, 4);
-  const pendingVisible = showAllWork ? flatPending : flatPending.slice(0, 4);
+  const deliveredVisibleGroups = showAllWork ? deliveredGroups : sliceGroups(deliveredGroups, 4);
+  const pendingVisibleGroups = showAllWork ? pendingGroups : sliceGroups(pendingGroups, 4);
 
   const saveNotes = async () => {
     setBusy(true);
@@ -512,6 +531,35 @@ export function ReportCard({
         )}
       </div>
 
+      {/* ── billing snapshot (frozen at generation) ─────────────────────── */}
+      {report.billing && (
+        <div className="mx-4 mt-3.5 rounded-2xl border border-border/70 bg-muted/20 px-3.5 py-3 sm:mx-5">
+          <p className="text-micro font-bold uppercase tracking-wide text-muted-foreground">
+            Billing in this period{report.campaignLabel ? " · project-wide (not campaign-filtered)" : ""}
+          </p>
+          <div className="mt-2 grid grid-cols-3 gap-3">
+            <div>
+              <p className="text-micro text-muted-foreground">Invoiced</p>
+              <p className="text-body-lg font-bold tabular-nums">{formatBDT(report.billing.invoiced)}</p>
+            </div>
+            <div>
+              <p className="text-micro text-muted-foreground">Collected</p>
+              <p className="text-body-lg font-bold tabular-nums text-emerald-600 dark:text-emerald-400">{formatBDT(report.billing.collected)}</p>
+            </div>
+            <div>
+              <p className="text-micro text-muted-foreground">Outstanding</p>
+              <p className={cn("text-body-lg font-bold tabular-nums", report.billing.outstanding > 0 ? "text-amber-600 dark:text-amber-400" : "")}>{formatBDT(report.billing.outstanding)}</p>
+            </div>
+          </div>
+          {(report.billing.byCurrency?.length ?? 0) > 1 && (
+            <p className="mt-2 text-micro text-muted-foreground">
+              {report.billing.byCurrency!.map((b) => `${b.currency}: ${formatBDT(b.invoiced)} invoiced · ${formatBDT(b.collected)} collected`).join("  ·  ")}
+            </p>
+          )}
+          {report.billing.note && <p className="mt-1 text-micro text-muted-foreground/70">{report.billing.note}</p>}
+        </div>
+      )}
+
       {/* ── delivered / open ───────────────────────────────────────────────── */}
       <div className="grid gap-3 px-4 py-3.5 sm:px-5 lg:grid-cols-2">
         <section className="rounded-2xl border border-emerald-500/20 bg-emerald-500/[0.04] p-2.5">
@@ -532,22 +580,31 @@ export function ReportCard({
             </p>
           ) : (
             <>
-              <ul className="mt-2 flex flex-col gap-1.5">
-                {completedVisible.map((item, index) => (
-                  <WorkItem
-                    key={item.deliverableId ?? `done-${index}`}
-                    item={item}
-                    delivered
-                  />
-                ))}
-              </ul>
-              {flatCompleted.length > 4 && (
+              {deliveredVisibleGroups.map((g) => (
+                <div key={g.label} className="mt-2">
+                  {groupBy !== "NONE" && (
+                    <p className="px-1 pb-1 text-micro font-bold uppercase tracking-wide text-muted-foreground">
+                      {g.label} · {g.items.length}
+                    </p>
+                  )}
+                  <ul className="flex flex-col gap-1.5">
+                    {g.items.map((item, index) => (
+                      <WorkItem
+                        key={item.deliverableId ?? `done-${g.label}-${index}`}
+                        item={item}
+                        delivered
+                      />
+                    ))}
+                  </ul>
+                </div>
+              ))}
+              {completed.length > 4 && (
                 <button
                   type="button"
                   onClick={() => setShowAllWork((v) => !v)}
                   className="mt-2 w-full rounded-lg py-1 text-micro font-bold text-emerald-600 transition-colors hover:bg-emerald-500/10 dark:text-emerald-400"
                 >
-                  {showAllWork ? "Show less" : `Show all ${flatCompleted.length}`}
+                  {showAllWork ? "Show less" : `Show all ${completed.length}`}
                 </button>
               )}
             </>
@@ -572,22 +629,31 @@ export function ReportCard({
             </p>
           ) : (
             <>
-              <ul className="mt-2 flex flex-col gap-1.5">
-                {pendingVisible.map((item, index) => (
-                  <WorkItem
-                    key={item.deliverableId ?? `open-${index}`}
-                    item={item}
-                    delivered={false}
-                  />
-                ))}
-              </ul>
-              {flatPending.length > 4 && (
+              {pendingVisibleGroups.map((g) => (
+                <div key={g.label} className="mt-2">
+                  {groupBy !== "NONE" && (
+                    <p className="px-1 pb-1 text-micro font-bold uppercase tracking-wide text-muted-foreground">
+                      {g.label} · {g.items.length}
+                    </p>
+                  )}
+                  <ul className="flex flex-col gap-1.5">
+                    {g.items.map((item, index) => (
+                      <WorkItem
+                        key={item.deliverableId ?? `open-${g.label}-${index}`}
+                        item={item}
+                        delivered={false}
+                      />
+                    ))}
+                  </ul>
+                </div>
+              ))}
+              {pending.length > 4 && (
                 <button
                   type="button"
                   onClick={() => setShowAllWork((v) => !v)}
                   className="mt-2 w-full rounded-lg py-1 text-micro font-bold text-muted-foreground transition-colors hover:bg-muted"
                 >
-                  {showAllWork ? "Show less" : `Show all ${flatPending.length}`}
+                  {showAllWork ? "Show less" : `Show all ${pending.length}`}
                 </button>
               )}
             </>

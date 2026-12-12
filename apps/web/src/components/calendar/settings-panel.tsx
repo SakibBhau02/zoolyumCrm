@@ -1,7 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useState } from "react";
-import { Plus, Trash2, Upload } from "lucide-react";
+import { Pencil, Plus, Trash2, Upload } from "lucide-react";
 import { apiFetch } from "@/lib/api";
 import { cn, CardShell, SectionTitle } from "@/components/shared";
 import { Btn } from "@/components/table";
@@ -12,11 +12,15 @@ export function SettingsPanel({
   clients,
   onNewCampaign,
   onNewFlight,
+  onEditCampaign,
+  onEditFlight,
   onRefresh,
 }: {
   clients: CalendarClient[];
   onNewCampaign: () => void;
   onNewFlight: () => void;
+  onEditCampaign?: (campaign: any) => void;
+  onEditFlight?: (flight: any) => void;
   onRefresh: () => void;
 }) {
   const [clientId, setClientId] = useState(clients[0]?.id ?? "");
@@ -269,14 +273,52 @@ export function SettingsPanel({
               <div key={c.id} className="flex items-center gap-2 rounded-lg border border-border/50 px-2 py-1">
                 <span className="min-w-0 flex-1 truncate text-[11.5px] font-medium">{c.name}</span>
                 <span className="rounded bg-muted px-1 text-[9px] font-semibold">{label(c.status)}</span>
-                <span className="text-[9.5px] text-muted-foreground">{c._count?.posts ?? 0} posts</span>
+                <span className="text-[9.5px] text-muted-foreground">{c._count?.posts ?? 0} posts · {c._count?.flights ?? 0} flights</span>
+                {onEditCampaign && (
+                  <button type="button" aria-label={`Edit campaign ${c.name}`} title="Edit campaign" onClick={() => onEditCampaign(c)} className="flex size-6 shrink-0 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-muted hover:text-foreground">
+                    <Pencil className="size-3" />
+                  </button>
+                )}
+                <button
+                  type="button"
+                  aria-label={`Delete campaign ${c.name}`}
+                  title="Delete campaign"
+                  onClick={async () => {
+                    if (!window.confirm(`Delete campaign "${c.name}"? Its deliverables, posts and flights keep working but lose the campaign grouping. Reports already generated keep their frozen label.`)) return;
+                    await apiFetch(`/calendar/campaigns/${c.id}`, { method: "DELETE" }).catch(() => {});
+                    load();
+                    onRefresh();
+                  }}
+                  className="flex size-6 shrink-0 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-rose-500/10 hover:text-rose-500"
+                >
+                  <Trash2 className="size-3" />
+                </button>
               </div>
             ))}
             {flights.map((f) => (
               <div key={f.id} className="flex items-center gap-2 rounded-lg border border-dashed border-primary/30 px-2 py-1">
                 <span className="min-w-0 flex-1 truncate text-[11px]">{f.name}</span>
                 <span className="rounded bg-primary/10 px-1 text-[9px] font-semibold text-primary">{f.platform}</span>
-                <span className="text-[9px] text-muted-foreground">৳{Math.round(f.plannedSpend ?? 0).toLocaleString("en-US")}</span>
+                <span className="text-[9px] text-muted-foreground">৳{Math.round(f.plannedSpend ?? 0).toLocaleString("en-US")} planned</span>
+                {onEditFlight && (
+                  <button type="button" aria-label={`Edit flight ${f.name}`} title="Edit flight" onClick={() => onEditFlight(f)} className="flex size-6 shrink-0 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-muted hover:text-foreground">
+                    <Pencil className="size-3" />
+                  </button>
+                )}
+                <button
+                  type="button"
+                  aria-label={`Delete flight ${f.name}`}
+                  title="Delete flight"
+                  onClick={async () => {
+                    if (!window.confirm(`Delete flight "${f.name}"?`)) return;
+                    await apiFetch(`/calendar/flights/${f.id}`, { method: "DELETE" }).catch(() => {});
+                    load();
+                    onRefresh();
+                  }}
+                  className="flex size-6 shrink-0 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-rose-500/10 hover:text-rose-500"
+                >
+                  <Trash2 className="size-3" />
+                </button>
               </div>
             ))}
           </div>

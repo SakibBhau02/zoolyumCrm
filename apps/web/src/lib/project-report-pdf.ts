@@ -9,6 +9,7 @@ import {
   useBodyFont,
   type InvoiceBranding,
 } from "./invoice-pdf";
+import { formatBDT } from "./format";
 import type { ProjectReport, ReportDeliverableItem } from "./types";
 import { createA4Pdf, docFontFamily, fitTextToWidth, pdfSplit, pdfText, pdfWidth } from "./pdf-base";
 
@@ -422,7 +423,7 @@ export async function buildProjectReportPdf(
 
   // ── breakdown by type: a row of coloured tiles ─────────────────────────────
   if (summary?.byKind && Object.keys(summary.byKind).length) {
-    section("Breakdown by type", "Committed vs delivered across the whole project scope");
+    section("Breakdown by type", report.campaignLabel ? `Campaign scope: ${report.campaignLabel}` : "Committed vs delivered across the whole project scope");
     const entries = Object.entries(summary.byKind).sort((a, b) => b[1].total - a[1].total);
     const tileGap = 2.5;
     const perRow = 5;
@@ -484,6 +485,45 @@ export async function buildProjectReportPdf(
       });
       y += 3;
     }
+  }
+
+  // ── billing snapshot (frozen at generation; BDT totals + per-currency) ────
+  if (report.billing) {
+    section(
+      "Billing this period",
+      report.campaignLabel ? "Project-wide totals (not campaign-filtered)" : "Issued invoices and received payments in the period"
+    );
+    const b = report.billing;
+    const rows: [string, string][] = [
+      ["Invoiced", formatBDT(b.invoiced)],
+      ["Collected", formatBDT(b.collected)],
+      ["Outstanding", formatBDT(b.outstanding)],
+    ];
+    rows.forEach(([label, value], i) => {
+      const x = M + i * ((W - 5) / 3);
+      ensureSpace(10);
+      doc.setFont(font, "normal");
+      doc.setFontSize(6.5);
+      doc.setTextColor(...FAINT);
+      pdfText(doc, label.toUpperCase(), x, y + 2);
+      doc.setFont(font, "bold");
+      doc.setFontSize(10.5);
+      doc.setTextColor(...INK);
+      pdfText(doc, value, x, y + 7);
+    });
+    y += 10;
+    if ((b.byCurrency?.length ?? 0) > 1) {
+      doc.setFont(font, "normal");
+      doc.setFontSize(6.3);
+      doc.setTextColor(...SLATE);
+      const line = b.byCurrency!.map((c) => `${c.currency}: ${formatBDT(c.invoiced)} invoiced · ${formatBDT(c.collected)} collected`).join("   ·   ");
+      for (const l of pdfSplit(doc, line, W - 2)) {
+        ensureSpace(4);
+        pdfText(doc, l, M, y);
+        y += 3.4;
+      }
+    }
+    y += 2;
   }
 
   // ── delivered / pending: two compact cards per row ─────────────────────────
@@ -570,15 +610,53 @@ export async function buildProjectReportPdf(
     y += 1.5;
   };
 
+  // The chosen grouping must be visible: bucket items (campaigns by ID) with
+  // a heading per bucket. Previously groupBy was stored but never rendered.
+  const groupPdfItems = (items: ReportDeliverableItem[]) => {
+    const gb = report.groupBy ?? "CAMPAIGN";
+    if (gb === "NONE") return [{ label: "", items }];
+    const labelOf = (item: ReportDeliverableItem) => {
+      if (gb === "KIND") return KIND_LABEL[item.kind ?? "OTHER"] ?? "Other";
+      if (gb === "WORK_TYPE") return item.workTypeName ?? KIND_LABEL[item.kind ?? "OTHER"] ?? "Other";
+      if (gb === "CHANNEL") return item.channel ? item.channel.replace(/_/g, " ") : "No channel";
+      if (gb === "DATE") return item.publishAt ?? item.dueDate ?? "No date";
+      if (gb === "OWNER") return item.ownerName ?? "Unassigned";
+      return item.campaignName ?? "No campaign";
+    };
+    const map = new Map<string, { label: string; items: ReportDeliverableItem[] }>();
+    for (const item of items) {
+      const label = labelOf(item);
+      const key = gb === "CAMPAIGN" ? (item.campaignId ?? "__none") : label;
+      const bucket = map.get(key) ?? { label, items: [] };
+      bucket.items.push(item);
+      map.set(key, bucket);
+    }
+    return [...map.values()];
+  };
+
+  const renderGroupedGrid = (items: ReportDeliverableItem[], delivered: boolean) => {
+    for (const g of groupPdfItems(items)) {
+      if (g.label) {
+        ensureSpace(7);
+        doc.setFont(font, "bold");
+        doc.setFontSize(7);
+        doc.setTextColor(...SLATE);
+        pdfText(doc, `${g.label} · ${g.items.length}`, M, y + 2.5);
+        y += 5.5;
+      }
+      renderItemGrid(g.items, delivered);
+    }
+  };
+
   const completedItems = report.completed ?? [];
   section("Delivered this period", `${completedItems.length} item(s)`);
   if (!completedItems.length) empty("Nothing marked delivered in this period.");
-  else renderItemGrid(completedItems, true);
+  else renderGroupedGrid(completedItems, true);
 
   const pendingItems = report.pending ?? [];
   section("Pending / in progress", `${pendingItems.length} item(s)`);
   if (!pendingItems.length) empty("No open items - everything committed has shipped.");
-  else renderItemGrid(pendingItems, false);
+  else renderGroupedGrid(pendingItems, false);
 
   // ── shoots: two compact call-sheet cards per row ───────────────────────────
   const shoots = report.shoots ?? [];

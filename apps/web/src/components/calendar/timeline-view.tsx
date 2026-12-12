@@ -18,6 +18,10 @@ type CampaignRow = {
   color: string;
   platforms: string[];
   posts: number;
+  totalBudget?: number | null;
+  objective?: string | null;
+  projectId?: string | null;
+  notes?: string | null;
 };
 type FlightRow = {
   id: string;
@@ -41,6 +45,7 @@ export function TimelineView({
   onOpenFlight,
   onNewCampaign,
   onOpenClient,
+  onEditCampaign,
 }: {
   anchor: string;
   campaigns: CampaignRow[];
@@ -49,6 +54,7 @@ export function TimelineView({
   onOpenFlight: (flight: FlightRow) => void;
   onNewCampaign: () => void;
   onOpenClient: (id: string) => void;
+  onEditCampaign?: (campaign: CampaignRow) => void;
 }) {
   const from = startOfMonth(anchor);
   const to = endOfMonth(anchor);
@@ -138,13 +144,15 @@ export function TimelineView({
                   <div className="absolute inset-0 flex flex-col gap-1 py-0.5">
                     {row.campaigns.map((c) => (
                       <div key={c.id} className="relative h-4">
-                        <div
-                          className="absolute top-0 flex h-4 items-center gap-1 overflow-hidden rounded-full px-1.5 text-[9px] font-bold text-white"
+                        <button
+                          type="button"
+                          onClick={() => onEditCampaign?.(c)}
+                          className="absolute top-0 flex h-4 items-center gap-1 overflow-hidden rounded-full px-1.5 text-left text-[9px] font-bold text-white"
                           style={{ ...bar(c.start, c.end), background: c.color }}
-                          title={`${c.name} · ${c.start} → ${c.end} · ${c.posts} posts`}
+                          title={`${c.name} · ${c.start} → ${c.end} · ${c.posts} posts${onEditCampaign ? " · click to edit" : ""}`}
                         >
                           <span className="truncate">{c.name}</span>
-                        </div>
+                        </button>
                       </div>
                     ))}
                     {row.flights.map((f) => (
